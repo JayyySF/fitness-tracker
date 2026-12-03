@@ -1,96 +1,169 @@
 
-/* Fitness Tracker V8.0 — App Installation & Offline Support */
+/* Fitness Tracker — App Management V8.2 */
 
-(() => {
+(function () {
   "use strict";
 
-  const VERSION = "8.0.0";
+  const VERSION = "8.2.0";
   const BACKUP_KEY = "fitnessTrackerLastBackup";
-  const BACKUP_INTERVAL = 7;
+  const BACKUP_INTERVAL = 7 * 86400000;
 
   let registration = null;
-  let installPrompt = null;
+  let deferredInstallPrompt = null;
   let updateAvailable = false;
-  let offlineReady = false;
   let applyingUpdate = false;
-  let registrationError = false;
+  let checkingUpdates = false;
+  let resetExpanded = false;
+  let connectionMessage = "";
+
+  /* APP STATUS */
 
   function isInstalled() {
     return (
-      window.matchMedia(
-        "(display-mode: standalone)"
-      ).matches ||
-      window.navigator.standalone === true
+      window.matchMedia("(display-mode: standalone)").matches ||
+      navigator.standalone === true
     );
   }
 
-  function isIOS() {
-    return (
-      /iPad|iPhone|iPod/.test(
-        navigator.userAgent
-      ) ||
-      (
-        navigator.platform === "MacIntel" &&
-        navigator.maxTouchPoints > 1
-      )
+  function offlineReady() {
+    return Boolean(
+      navigator.serviceWorker &&
+      navigator.serviceWorker.controller
     );
   }
 
-  function lastBackup() {
+  function safe(value) {
+    return escapeHTML(String(value ?? ""));
+  }
+
+  function getLastBackup() {
     try {
-      return localStorage.getItem(
-        BACKUP_KEY
-      );
-    } catch {
+      return localStorage.getItem(BACKUP_KEY);
+    } catch (_) {
       return null;
     }
   }
 
-  function daysSinceBackup() {
-    const last = lastBackup();
+  function backupIsDue() {
+    const last = getLastBackup();
 
-    if (!last) return null;
+    if (!last) return true;
 
-    const timestamp = new Date(last).getTime();
+    const timestamp = Date.parse(last);
 
-    if (!Number.isFinite(timestamp)) {
-      return null;
+    return !Number.isFinite(timestamp) ||
+      Date.now() - timestamp >= BACKUP_INTERVAL;
+  }
+
+  function formatBackupDate(date) {
+    if (!date) return "Not confirmed yet";
+
+    const parsed = new Date(date);
+
+    if (!Number.isFinite(parsed.getTime())) {
+      return "Unknown";
     }
 
-    return Math.max(
-      0,
-      Math.floor(
-        (Date.now() - timestamp) / 86400000
-      )
+    return parsed.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric"
+    });
+  }
+
+  /* INSTALLATION */
+
+  window.addEventListener(
+    "beforeinstallprompt",
+    function (event) {
+      event.preventDefault();
+      deferredInstallPrompt = event;
+      renderPWA();
+    }
+  );
+
+  window.addEventListener(
+    "appinstalled",
+    function () {
+      deferredInstallPrompt = null;
+      renderPWA();
+      notify("Fitness Tracker installed.");
+    }
+  );
+
+  window.installFitnessApp = async function () {
+    if (isInstalled()) {
+      return notify("Fitness Tracker is already installed.");
+    }
+
+    if (deferredInstallPrompt) {
+      try {
+        await deferredInstallPrompt.prompt();
+        await deferredInstallPrompt.userChoice;
+
+        deferredInstallPrompt = null;
+        renderPWA();
+
+      } catch (_) {
+        notify("Use your browser's installation menu.");
+      }
+
+      return;
+    }
+
+    alert(
+      "To install Fitness Tracker on your iPhone:\n\n" +
+      "1. Open the app in Safari.\n" +
+      "2. Tap the Share button.\n" +
+      "3. Select Add to Home Screen.\n" +
+      "4. Tap Add.\n\n" +
+      "Open Fitness Tracker from your Home Screen."
     );
-  }
+  };
 
-  function backupDue() {
-    const days = daysSinceBackup();
+  /* LOCAL BACKUPS */
 
-    return days === null ||
-      days >= BACKUP_INTERVAL;
-  }
+  window.downloadFitnessBackup = function () {
+    try {
+      const backup = JSON.stringify(data, null, 2);
 
-  function backupLabel() {
-    const days = daysSinceBackup();
+      const blob = new Blob(
+        [backup],
+        {type: "application/json"}
+      );
 
-    if (days === null) {
-      return "No backup confirmed";
+      const url = URL.createObjectURL(blob);
+
+      const link = document.createElement("a");
+
+      link.href = url;
+      link.download =
+        "fitness-tracker-backup-" + today() + ".json";
+
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      setTimeout(
+        () => URL.revokeObjectURL(url),
+        30000
+      );
+
+      notify("Backup prepared. Save it to your Files app.");
+
+    } catch (_) {
+      notify("Unable to prepare backup.");
     }
+  };
 
-    if (days === 0) {
-      return "Backed up today";
-    }
+  window.confirmFitnessBackup = function () {
+    const confirmed = confirm(
+      "Have you successfully saved your backup file " +
+      "somewhere you can access it later?"
+    );
 
-    if (days === 1) {
-      return "Backed up yesterday";
-    }
+    if (!confirmed) return;
 
-    return days + " days since backup";
-  }
-
-  function markBackup() {
     try {
       localStorage.setItem(
         BACKUP_KEY,
@@ -98,933 +171,175 @@
       );
 
       renderPWA();
+      notify("Backup date recorded.");
 
-      notify("Backup date recorded");
-    } catch {
-      notify("Unable to record backup date");
+    } catch (_) {
+      notify("Unable to record backup date.");
     }
+  };
+
+  /* ACTIVITY RECORD COUNTS */
+
+  function countRecords(key) {
+    return Array.isArray(data[key])
+      ? data[key].length
+      : 0;
   }
 
-  function createBackup() {
-    try {
-      const content = JSON.stringify(
-        data,
-        null,
-        2
-      );
-
-      const blob = new Blob(
-        [content],
-        { type: "application/json" }
-      );
-
-      const url = URL.createObjectURL(blob);
-
-      const link =
-        document.createElement("a");
-
-      link.href = url;
-
-      link.download =
-        "fitness-backup-" +
-        today() +
-        ".json";
-
-      document.body.appendChild(link);
-
-      link.click();
-      link.remove();
-
-      setTimeout(
-        () => URL.revokeObjectURL(url),
-        60000
-      );
-
-      notify("Backup prepared. Save it to Files.");
-
-      if (
-        confirm(
-          "After verifying your backup is saved, confirm to record today's backup date."
-        )
-      ) {
-        markBackup();
-      }
-    } catch (error) {
-      console.error(error);
-
-      notify("Unable to create backup");
-    }
+  function activityCounts() {
+    return {
+      sets: countRecords("sets"),
+      runs: countRecords("runs"),
+      foods: countRecords("foods"),
+      weights: countRecords("weights"),
+      measurements: countRecords("measurements"),
+      recovery: countRecords("recoveryLogs"),
+      reviews: countRecords("weeklyReviews"),
+      checkIns: countRecords("checkIns"),
+      supplements: countRecords("supplementLogs"),
+      completed: countRecords("completed"),
+      hydration: Object.keys(data.water || {}).length,
+      sessions: Object.keys(
+        data.sessionCompletion || {}
+      ).length
+    };
   }
 
-  function statusRow(
-    label,
-    value,
-    color = "#94a3b8"
-  ) {
-    return `
-      <div class="pwa-status-row">
-        <span>${label}</span>
-
-        <strong style="color:${color}">
-          ${value}
-        </strong>
-      </div>
-    `;
+  function totalActivityRecords() {
+    return Object.values(activityCounts()).reduce(
+      (total, count) => total + count,
+      0
+    );
   }
 
-  function installationInstructions() {
-    if (isInstalled()) {
-      return `
-        <div class="pwa-success-box">
-          <strong>App installed</strong>
+  /* RESET ACTIVITY DATA */
 
-          <p>
-            You are running Fitness Tracker
-            in standalone app mode.
-          </p>
-        </div>
-      `;
-    }
-
-    if (installPrompt) {
-      return `
-        <button
-          type="button"
-          class="full"
-          id="pwaInstallButton">
-          Install Fitness Tracker
-        </button>
-      `;
-    }
-
-    if (isIOS()) {
-      return `
-        <div class="pwa-instructions">
-
-          <strong>
-            Install on your iPhone
-          </strong>
-
-          <div class="pwa-step">
-            <span>1</span>
-            Open Fitness Tracker in Safari.
-          </div>
-
-          <div class="pwa-step">
-            <span>2</span>
-            Tap the Share button.
-          </div>
-
-          <div class="pwa-step">
-            <span>3</span>
-            Select Add to Home Screen.
-          </div>
-
-          <div class="pwa-step">
-            <span>4</span>
-            Enable Open as Web App if shown,
-            then tap Add.
-          </div>
-
-          <div class="pwa-step">
-            <span>5</span>
-            Launch Fitness from your
-            home screen.
-          </div>
-
-        </div>
-      `;
-    }
-
-    return `
-      <p class="pwa-muted">
-        Use your browser's Install App
-        or Add to Home Screen option,
-        if available.
-      </p>
-    `;
-  }
-
-  async function installApp() {
-    if (!installPrompt) return;
-
-    try {
-      await installPrompt.prompt();
-      await installPrompt.userChoice;
-    } catch (error) {
-      console.error(error);
-    }
-
-    installPrompt = null;
-
+  window.toggleFitnessReset = function () {
+    resetExpanded = !resetExpanded;
     renderPWA();
-  }
+  };
 
-  async function checkForUpdates(
-    showMessage = false
-  ) {
-    if (!navigator.onLine) {
-      if (showMessage) {
-        notify("Connect to the internet to check for updates");
-      }
-
-      return;
-    }
-
-    if (!registration) {
-      if (showMessage) {
-        notify("Offline support is not initialized");
-      }
-
-      return;
-    }
-
-    try {
-      await registration.update();
-
-      if (registration.waiting) {
-        updateAvailable = true;
-      }
-
-      renderPWA();
-
-      if (showMessage) {
-        notify(
-          updateAvailable
-            ? "An update is ready"
-            : "Update check complete"
-        );
-      }
-    } catch (error) {
-      if (showMessage) {
-        notify("Unable to check for updates");
-      }
-    }
-  }
-
-  function applyUpdate() {
-    if (!registration?.waiting) {
-      return notify(
-        "No update is currently ready"
-      );
-    }
+  window.resetFitnessActivity = function () {
+    const input = $("fitnessResetConfirmation");
 
     if (
-      !confirm(
-        "Finish your workout and save any unsaved entries before updating. Reload the app now?"
-      )
-    ) return;
+      !input ||
+      input.value.trim() !== "RESET"
+    ) {
+      return notify(
+        "Type RESET to confirm permanent deletion."
+      );
+    }
 
-    applyingUpdate = true;
+    const confirmed = confirm(
+      "This will permanently delete ALL recorded fitness " +
+      "activity from this device.\n\n" +
+      "Your settings, saved meals, supplements and " +
+      "training program will be preserved.\n\n" +
+      "This cannot be undone without a backup.\n\n" +
+      "Continue?"
+    );
 
-    registration.waiting.postMessage({
-      type: "SKIP_WAITING"
+    if (!confirmed) return;
+
+    let previousData;
+
+    try {
+      previousData = JSON.parse(JSON.stringify(data));
+    } catch (_) {
+      return notify(
+        "Unable to prepare a safe reset. No data was deleted."
+      );
+    }
+
+    const activityCollections = [
+      "sets",
+      "runs",
+      "foods",
+      "weights",
+      "measurements",
+      "checkIns",
+      "completed",
+      "recoveryLogs",
+      "weeklyReviews",
+      "supplementLogs"
+    ];
+
+    activityCollections.forEach(key => {
+      data[key] = [];
     });
-  }
 
-  function renderConnectionStatus() {
-    const root = $("pwaConnectionStatus");
+    data.water = {};
+    data.sessionCompletion = {};
+    data.preparationChecklist = {};
 
-    if (!root) return;
-
-    const online = navigator.onLine;
-
-    root.innerHTML = `
-      <span class="pwa-dot"
-        style="background:${
-          online ? "#4ade80" : "#fbbf24"
-        }">
-      </span>
-
-      <span>
-        ${online ? "Online" : "Offline"}
-      </span>
-
-      <span class="pwa-status-divider">
-        ·
-      </span>
-
-      <span>
-        ${
-          offlineReady
-            ? "Offline ready"
-            : registrationError
-              ? "Offline setup unavailable"
-              : "Preparing offline support"
-        }
-      </span>
-    `;
-  }
-
-  function renderUpdateBanner() {
-    const root = $("pwaUpdateBanner");
-
-    if (!root) return;
-
-    root.hidden = !updateAvailable;
-
-    if (!updateAvailable) {
-      root.innerHTML = "";
-      return;
-    }
-
-    root.innerHTML = `
-      <div class="pwa-update-card">
-
-        <div>
-          <strong>
-            App update available
-          </strong>
-
-          <p>
-            Update when you have finished
-            your workout.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          id="pwaUpdateNow">
-          Update
-        </button>
-
-      </div>
-    `;
-
-    $("pwaUpdateNow").onclick =
-      applyUpdate;
-  }
-
-  function renderBackupReminder() {
-    const root = $("pwaBackupReminder");
-
-    if (!root) return;
-
-    root.hidden = !backupDue();
-
-    if (!backupDue()) {
-      root.innerHTML = "";
-      return;
-    }
-
-    root.innerHTML = `
-      <div class="card pwa-backup-card">
-
-        <div class="pwa-eyebrow">
-          PROTECT YOUR PROGRESS
-        </div>
-
-        <h2>Backup Reminder</h2>
-
-        <p class="pwa-muted">
-          ${backupLabel()}.
-          Keep a copy of your fitness data
-          in case your phone or browser
-          storage is reset.
-        </p>
-
-        <button
-          type="button"
-          class="secondary full"
-          id="pwaQuickBackup">
-          Download Backup
-        </button>
-
-      </div>
-    `;
-
-    $("pwaQuickBackup").onclick =
-      createBackup;
-  }
-
-  function renderSettings() {
-    const root = $("pwaSettings");
-
-    if (!root) return;
-
-    const online = navigator.onLine;
-
-    root.innerHTML = `
-      <div class="card">
-
-        <div class="pwa-eyebrow">
-          APPLICATION
-        </div>
-
-        <h2>App Installation</h2>
-
-        <div class="pwa-app-identity">
-
-          <img
-            src="./icon.svg"
-            alt="Fitness Tracker icon">
-
-          <div>
-            <strong>Fitness Tracker</strong>
-
-            <div class="pwa-muted">
-              Version ${VERSION}
-            </div>
-
-            <div class="pwa-muted">
-              Private fitness companion
-            </div>
-          </div>
-
-        </div>
-
-        ${installationInstructions()}
-
-      </div>
-
-      <div class="card">
-
-        <h2>Connection & Updates</h2>
-
-        ${statusRow(
-          "Connection",
-          online ? "Online" : "Offline",
-          online ? "#4ade80" : "#fbbf24"
-        )}
-
-        ${statusRow(
-          "Offline support",
-          offlineReady
-            ? "Ready"
-            : registrationError
-              ? "Unavailable"
-              : "Preparing",
-          offlineReady
-            ? "#4ade80"
-            : "#fbbf24"
-        )}
-
-        ${statusRow(
-          "App mode",
-          isInstalled()
-            ? "Installed"
-            : "Browser"
-        )}
-
-        ${statusRow(
-          "Application version",
-          VERSION
-        )}
-
-        ${statusRow(
-          "Update status",
-          updateAvailable
-            ? "Update available"
-            : "No pending update",
-          updateAvailable
-            ? "#fbbf24"
-            : "#94a3b8"
-        )}
-
-        <button
-          type="button"
-          class="secondary full"
-          id="pwaCheckUpdates">
-          Check for Updates
-        </button>
-
-        ${
-          updateAvailable
-            ? `
-              <button
-                type="button"
-                class="full"
-                id="pwaApplyUpdate">
-                Install Available Update
-              </button>
-            `
-            : ""
-        }
-
-        <p class="pwa-muted">
-          Updates are checked when you open
-          the app or return to it online.
-          They are not intentionally applied
-          during an active session.
-        </p>
-
-      </div>
-
-      <div class="card">
-
-        <h2>Data Protection</h2>
-
-        ${statusRow(
-          "Storage",
-          "Local device",
-          "#4ade80"
-        )}
-
-        ${statusRow(
-          "Cloud synchronization",
-          "Disabled"
-        )}
-
-        ${statusRow(
-          "Health integrations",
-          "Disabled"
-        )}
-
-        ${statusRow(
-          "Backup status",
-          backupLabel(),
-          backupDue()
-            ? "#fbbf24"
-            : "#4ade80"
-        )}
-
-        <button
-          type="button"
-          class="full"
-          id="pwaBackup">
-          Download Complete Backup
-        </button>
-
-        <button
-          type="button"
-          class="secondary full"
-          id="pwaConfirmBackup">
-          Confirm Backup Saved
-        </button>
-
-        <p class="pwa-muted">
-          A backup reminder appears every
-          seven days until you confirm
-          that a backup has been saved.
-        </p>
-
-        <div class="pwa-warning-box">
-
-          <strong>
-            Important storage information
-          </strong>
-
-          <p>
-            Your fitness records are stored
-            on this device. They are not
-            automatically uploaded or
-            synchronized.
-          </p>
-
-          <p>
-            Clearing browser data, removing
-            the app, changing devices or
-            operating system storage cleanup
-            may result in lost records.
-          </p>
-
-          <p>
-            Keep regular JSON backups.
-          </p>
-
-        </div>
-
-      </div>
-
-      <div class="card">
-
-        <h2>Fitness Tracker</h2>
-
-        <p class="pwa-muted">
-          Your complete 12-week strength,
-          running, nutrition and recovery
-          program.
-        </p>
-
-        <div class="pwa-feature">
-          Core fitness tracking
-        </div>
-
-        <div class="pwa-feature">
-          Guided lifting program
-        </div>
-
-        <div class="pwa-feature">
-          Nutrition and supplements
-        </div>
-
-        <div class="pwa-feature">
-          Interactive treadmill coach
-        </div>
-
-        <div class="pwa-feature">
-          Advanced progress dashboard
-        </div>
-
-        <div class="pwa-feature">
-          Recovery and weekly assessments
-        </div>
-
-        <div class="pwa-feature">
-          Comprehensive performance report
-        </div>
-
-        <div class="pwa-feature">
-          Offline support and installation
-        </div>
-
-        <p class="pwa-footer">
-          FITNESS TRACKER · V${VERSION}
-        </p>
-
-      </div>
-    `;
-
-    $("pwaCheckUpdates").onclick =
-      () => checkForUpdates(true);
-
-    $("pwaBackup").onclick =
-      createBackup;
-
-    $("pwaConfirmBackup").onclick =
-      markBackup;
-
-    if ($("pwaInstallButton")) {
-      $("pwaInstallButton").onclick =
-        installApp;
-    }
-
-    if ($("pwaApplyUpdate")) {
-      $("pwaApplyUpdate").onclick =
-        applyUpdate;
-    }
-  }
-
-  function renderPWA() {
-    renderConnectionStatus();
-    renderUpdateBanner();
-    renderBackupReminder();
-    renderSettings();
-  }
-
-  const style = document.createElement("style");
-
-  style.textContent = `
-    html {
-      overscroll-behavior-y:none;
-    }
-
-    body {
-      -webkit-tap-highlight-color:transparent;
-    }
-
-    #pwaSettings {
-      margin:24px 0;
-    }
-
-    #pwaSettings .card {
-      margin-bottom:14px;
-    }
-
-    #pwaSettings h2 {
-      margin:0 0 14px;
-    }
-
-    #pwaSettings button {
-      min-height:46px;
-      margin-top:10px;
-    }
-
-    .pwa-eyebrow {
-      font-size:10px;
-      font-weight:700;
-      letter-spacing:1.1px;
-      color:#4ade80;
-      margin-bottom:8px;
-    }
-
-    .pwa-muted {
-      font-size:12px;
-      line-height:1.65;
-      color:#9ca3af;
-    }
-
-    .pwa-app-identity {
-      display:flex;
-      align-items:center;
-      gap:15px;
-      padding:12px 0 18px;
-    }
-
-    .pwa-app-identity img {
-      width:68px;
-      height:68px;
-      border-radius:16px;
-      border:1px solid #303844;
-    }
-
-    .pwa-app-identity strong {
-      font-size:18px;
-    }
-
-    .pwa-status-row {
-      display:flex;
-      align-items:center;
-      justify-content:space-between;
-      gap:12px;
-      padding:13px 0;
-      border-bottom:1px solid #303844;
-      font-size:12px;
-    }
-
-    .pwa-status-row strong {
-      text-align:right;
-      font-size:12px;
-    }
-
-    .pwa-instructions {
-      background:#11161d;
-      border:1px solid #303844;
-      border-radius:12px;
-      padding:15px;
-    }
-
-    .pwa-step {
-      display:flex;
-      align-items:center;
-      gap:12px;
-      font-size:13px;
-      line-height:1.5;
-      margin-top:16px;
-    }
-
-    .pwa-step span {
-      display:flex;
-      align-items:center;
-      justify-content:center;
-      width:26px;
-      height:26px;
-      flex-shrink:0;
-      border-radius:50%;
-      background:#193b2a;
-      color:#4ade80;
-      font-weight:700;
-    }
-
-    .pwa-success-box {
-      background:#14291e;
-      border:1px solid #28523b;
-      border-radius:12px;
-      padding:14px;
-      color:#4ade80;
-      font-size:13px;
-    }
-
-    .pwa-success-box p {
-      color:#b8d6c3;
-      font-size:12px;
-      line-height:1.5;
-      margin-bottom:0;
-    }
-
-    .pwa-warning-box {
-      border-left:3px solid #fbbf24;
-      background:#29251b;
-      padding:14px;
-      margin-top:18px;
-      border-radius:0 10px 10px 0;
-      font-size:12px;
-      color:#fcd34d;
-      line-height:1.65;
-    }
-
-    .pwa-warning-box p {
-      color:#d6c7a1;
-      margin-bottom:8px;
-    }
-
-    .pwa-feature {
-      display:flex;
-      align-items:center;
-      gap:10px;
-      padding:10px 0;
-      border-bottom:1px solid #303844;
-      font-size:13px;
-    }
-
-    .pwa-feature::before {
-      content:"✓";
-      color:#4ade80;
-      font-weight:700;
-    }
-
-    .pwa-footer {
-      font-size:10px;
-      letter-spacing:1.4px;
-      text-align:center;
-      color:#64748b;
-      margin-top:25px;
-    }
-
-    #pwaConnectionStatus {
-      display:flex;
-      align-items:center;
-      gap:6px;
-      font-size:10px;
-      color:#94a3b8;
-      margin:8px 0 15px;
-      flex-wrap:wrap;
-    }
-
-    .pwa-dot {
-      display:inline-block;
-      width:7px;
-      height:7px;
-      border-radius:50%;
-    }
-
-    .pwa-status-divider {
-      color:#536071;
-      margin:0 2px;
-    }
-
-    .pwa-update-card {
-      display:flex;
-      align-items:center;
-      justify-content:space-between;
-      gap:12px;
-      background:#193b2a;
-      border:1px solid #28523b;
-      padding:14px;
-      border-radius:12px;
-      margin:12px 0;
-    }
-
-    .pwa-update-card strong {
-      color:#4ade80;
-      font-size:13px;
-    }
-
-    .pwa-update-card p {
-      color:#b8d6c3;
-      font-size:11px;
-      line-height:1.5;
-      margin:5px 0 0;
-    }
-
-    .pwa-update-card button {
-      flex-shrink:0;
-      min-height:42px;
-    }
-
-    .pwa-backup-card {
-      border-color:#65532b;
-    }
-
-    .pwa-backup-card .pwa-eyebrow {
-      color:#fbbf24;
-    }
-
-    #pwaUpdateBanner[hidden],
-    #pwaBackupReminder[hidden] {
-      display:none !important;
-    }
-  `;
-
-  document.head.appendChild(style);
-
-  const settingsPage = $("settings");
-  const todayPage = $("today");
-
-  if (settingsPage) {
-    const settingsRoot =
-      document.createElement("div");
-
-    settingsRoot.id = "pwaSettings";
-
-    settingsPage.appendChild(settingsRoot);
-  }
-
-  if (todayPage) {
-    const connection =
-      document.createElement("div");
-
-    connection.id = "pwaConnectionStatus";
-
-    const update =
-      document.createElement("div");
-
-    update.id = "pwaUpdateBanner";
-
-    const reminder =
-      document.createElement("div");
-
-    reminder.id = "pwaBackupReminder";
-
-    const heading =
-      todayPage.querySelector("h1");
-
-    if (heading) {
-      heading.after(connection);
-    } else {
-      todayPage.prepend(connection);
-    }
-
-    connection.after(update);
-
-    todayPage.appendChild(reminder);
-  }
-
-  window.addEventListener(
-    "beforeinstallprompt",
-    event => {
-      event.preventDefault();
-
-      installPrompt = event;
-
-      renderPWA();
-    }
-  );
-
-  window.addEventListener(
-    "appinstalled",
-    () => {
-      installPrompt = null;
-
-      renderPWA();
-
-      notify("Fitness Tracker installed");
-    }
-  );
-
-  window.addEventListener(
-    "online",
-    () => {
-      renderPWA();
-
-      checkForUpdates();
-    }
-  );
-
-  window.addEventListener(
-    "offline",
-    renderPWA
-  );
-
-  document.addEventListener(
-    "visibilitychange",
-    () => {
-      if (
-        document.visibilityState === "visible"
-      ) {
-        renderPWA();
-
-        checkForUpdates();
+    try {
+      if (save() === false) {
+        throw new Error("Storage write failed");
       }
-    }
-  );
+    } catch (_) {
+      data = previousData;
 
-  async function initializeServiceWorker() {
+      return notify(
+        "Reset could not be saved. Your records were restored in memory."
+      );
+    }
+
+    try {
+      localStorage.removeItem(BACKUP_KEY);
+    } catch (_) {}
+
+    resetExpanded = false;
+
+    alert(
+      "Activity data has been cleared.\n\n" +
+      "Your training program, saved meals and app " +
+      "settings have been preserved.\n\n" +
+      "The app will now reload."
+    );
+
+    window.location.reload();
+  };
+
+  /* SERVICE WORKER */
+
+  function watchWorker(worker) {
+    if (!worker) return;
+
+    worker.addEventListener(
+      "statechange",
+      function () {
+        if (
+          worker.state === "installed" &&
+          navigator.serviceWorker.controller
+        ) {
+          updateAvailable = true;
+          connectionMessage =
+            "A new app version is ready.";
+
+          renderPWA();
+        }
+
+        if (worker.state === "activated") {
+          renderPWA();
+        }
+
+        if (worker.state === "redundant") {
+          connectionMessage =
+            "The update could not be installed.";
+
+          renderPWA();
+        }
+      }
+    );
+  }
+
+  async function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) {
-      registrationError = true;
+      connectionMessage =
+        "Offline installation is not supported by this browser.";
 
       renderPWA();
-
       return;
     }
 
@@ -1038,53 +353,27 @@
           }
         );
 
-      function watchWorker(worker) {
-        if (!worker) return;
-
-        worker.addEventListener(
-          "statechange",
-          () => {
-            if (
-              worker.state === "installed" &&
-              navigator.serviceWorker.controller
-            ) {
-              updateAvailable = true;
-            }
-
-            if (
-              worker.state === "redundant" &&
-              !registration.active
-            ) {
-              registrationError = true;
-            }
-
-            renderPWA();
-          }
-        );
+      if (
+        registration.waiting &&
+        navigator.serviceWorker.controller
+      ) {
+        updateAvailable = true;
       }
 
-      watchWorker(registration.installing);
-
-      if (registration.waiting) {
-        updateAvailable = true;
+      if (registration.installing) {
+        watchWorker(registration.installing);
       }
 
       registration.addEventListener(
         "updatefound",
-        () => {
-          watchWorker(
-            registration.installing
-          );
+        function () {
+          watchWorker(registration.installing);
         }
       );
 
       navigator.serviceWorker.addEventListener(
         "controllerchange",
-        () => {
-          offlineReady = Boolean(
-            navigator.serviceWorker.controller
-          );
-
+        function () {
           if (applyingUpdate) {
             window.location.reload();
           } else {
@@ -1093,38 +382,925 @@
         }
       );
 
-      navigator.serviceWorker.ready.then(
-        () => {
-          offlineReady = Boolean(
-            navigator.serviceWorker.controller
-          );
-
-          renderPWA();
-        }
-      );
-
-      offlineReady = Boolean(
-        navigator.serviceWorker.controller
-      );
-
       renderPWA();
 
-      checkForUpdates();
-
-    } catch (error) {
-      console.error(
-        "Service worker registration failed:",
-        error
-      );
-
-      registrationError = true;
+    } catch (_) {
+      connectionMessage =
+        "Offline setup could not be completed.";
 
       renderPWA();
     }
   }
 
-  renderPWA();
+  window.checkFitnessUpdates = async function (
+    silent = false
+  ) {
+    if (checkingUpdates) return;
 
-  initializeServiceWorker();
+    if (!navigator.onLine) {
+      if (!silent) {
+        notify("Connect to the internet to check for updates.");
+      }
+
+      return;
+    }
+
+    if (!registration) {
+      if (!silent) {
+        notify("Offline service is not ready yet.");
+      }
+
+      return;
+    }
+
+    checkingUpdates = true;
+    connectionMessage = "Checking for updates...";
+
+    renderPWA();
+
+    try {
+      await registration.update();
+
+      if (
+        registration.waiting &&
+        navigator.serviceWorker.controller
+      ) {
+        updateAvailable = true;
+        connectionMessage =
+          "A new app version is ready.";
+
+      } else if (registration.installing) {
+        connectionMessage =
+          "Downloading app update...";
+
+      } else {
+        connectionMessage =
+          "No new update detected.";
+
+        if (!silent) {
+          notify("No new update detected.");
+        }
+      }
+
+    } catch (_) {
+      connectionMessage =
+        "Unable to check for updates.";
+
+      if (!silent) {
+        notify("Update check failed. Try again later.");
+      }
+
+    } finally {
+      checkingUpdates = false;
+      renderPWA();
+    }
+  };
+
+  window.applyFitnessUpdate = function () {
+    if (!registration || !registration.waiting) {
+      return notify("No update is ready to install.");
+    }
+
+    const confirmed = confirm(
+      "Finish and save any active workout, run or " +
+      "unsaved assessment before installing.\n\n" +
+      "Your saved activity data will be preserved.\n\n" +
+      "Install the update now?"
+    );
+
+    if (!confirmed) return;
+
+    applyingUpdate = true;
+    connectionMessage = "Installing update...";
+
+    renderPWA();
+
+    registration.waiting.postMessage({
+      type: "SKIP_WAITING"
+    });
+  };
+
+  /* TODAY CONNECTION STATUS */
+
+  function renderConnectionStatus() {
+    const container = $("pwaConnectionStatus");
+
+    if (!container) return;
+
+    const online = navigator.onLine;
+
+    container.innerHTML = `
+      <div class="pwa-status">
+
+        <span
+          class="pwa-status-dot"
+          style="background:${
+            online ? "#4ade80" : "#fbbf24"
+          }">
+        </span>
+
+        <span>
+          ${online ? "Online" : "Offline"}
+        </span>
+
+        <span>·</span>
+
+        <span>
+          ${offlineReady()
+            ? "Offline ready"
+            : "Offline setup pending"}
+        </span>
+
+      </div>
+    `;
+  }
+
+  /* UPDATE NOTIFICATION */
+
+  function renderUpdateBanner() {
+    const container = $("pwaUpdateBanner");
+
+    if (!container) return;
+
+    if (!updateAvailable) {
+      container.innerHTML = "";
+      return;
+    }
+
+    container.innerHTML = `
+      <div class="card pwa-update-card">
+
+        <div class="pwa-eyebrow">
+          APP UPDATE AVAILABLE
+        </div>
+
+        <h2>Fitness Tracker Update</h2>
+
+        <p class="muted">
+          A new version is ready to install.
+          Save your current activity before updating.
+        </p>
+
+        <button
+          class="full pwa-primary"
+          onclick="applyFitnessUpdate()">
+
+          Install Available Update
+
+        </button>
+
+      </div>
+    `;
+  }
+
+  /* BACKUP REMINDER */
+
+  function renderBackupReminder() {
+    const container = $("pwaBackupReminder");
+
+    if (!container) return;
+
+    if (
+      !backupIsDue() ||
+      totalActivityRecords() === 0
+    ) {
+      container.innerHTML = "";
+      return;
+    }
+
+    container.innerHTML = `
+      <div class="card pwa-backup-reminder">
+
+        <div class="pwa-eyebrow pwa-amber">
+          PROTECT YOUR PROGRESS
+        </div>
+
+        <h2>Back Up Your Fitness Data</h2>
+
+        <p class="muted">
+          Your fitness history is stored on this device.
+          Save a backup regularly to protect your records.
+        </p>
+
+        <button
+          class="full secondary"
+          onclick="downloadFitnessBackup()">
+
+          Download Full Backup
+
+        </button>
+
+        <button
+          class="full secondary"
+          onclick="confirmFitnessBackup()">
+
+          I've Saved My Backup
+
+        </button>
+
+      </div>
+    `;
+  }
+
+  /* SETTINGS CARDS */
+
+  function installationCard() {
+    return `
+      <div class="card">
+
+        <div class="pwa-eyebrow">
+          APP INSTALLATION
+        </div>
+
+        <h2>Fitness Tracker App</h2>
+
+        <div class="pwa-detail-row">
+
+          <span>Installation</span>
+
+          <strong style="color:#4ade80">
+
+            ${isInstalled()
+              ? "Installed"
+              : "Browser mode"}
+
+          </strong>
+
+        </div>
+
+        <p class="muted">
+
+          ${isInstalled()
+            ? "Fitness Tracker is running as a standalone app."
+            : "Install Fitness Tracker on your Home Screen for a more app-like experience."}
+
+        </p>
+
+        ${!isInstalled() ? `
+          <button
+            class="full pwa-primary"
+            onclick="installFitnessApp()">
+
+            Install Fitness Tracker
+
+          </button>
+        ` : ""}
+
+      </div>
+    `;
+  }
+
+  function connectionCard() {
+    return `
+      <div class="card">
+
+        <div class="pwa-eyebrow">
+          APP MANAGEMENT
+        </div>
+
+        <h2>Connection & Updates</h2>
+
+        <div class="pwa-detail-row">
+
+          <span>Internet connection</span>
+
+          <strong style="color:${
+            navigator.onLine ? "#4ade80" : "#fbbf24"
+          }">
+
+            ${navigator.onLine ? "Online" : "Offline"}
+
+          </strong>
+
+        </div>
+
+        <div class="pwa-detail-row">
+
+          <span>Offline functionality</span>
+
+          <strong>
+
+            ${offlineReady()
+              ? "Ready"
+              : "Pending"}
+
+          </strong>
+
+        </div>
+
+        <div class="pwa-detail-row">
+
+          <span>App version</span>
+
+          <strong>V${VERSION}</strong>
+
+        </div>
+
+        ${connectionMessage ? `
+          <div class="pwa-context">
+
+            ${safe(connectionMessage)}
+
+          </div>
+        ` : ""}
+
+        <button
+          class="full secondary"
+          ${checkingUpdates ? "disabled" : ""}
+          onclick="checkFitnessUpdates()">
+
+          ${checkingUpdates
+            ? "Checking..."
+            : "Check for Updates"}
+
+        </button>
+
+        ${updateAvailable ? `
+          <button
+            class="full pwa-primary"
+            onclick="applyFitnessUpdate()">
+
+            Install Available Update
+
+          </button>
+        ` : ""}
+
+      </div>
+    `;
+  }
+
+  function backupCard() {
+    return `
+      <div class="card">
+
+        <div class="pwa-eyebrow">
+          DATA PROTECTION
+        </div>
+
+        <h2>Backup & Privacy</h2>
+
+        <div class="pwa-detail-row">
+
+          <span>Data storage</span>
+
+          <strong>Local device</strong>
+
+        </div>
+
+        <div class="pwa-detail-row">
+
+          <span>External integrations</span>
+
+          <strong>None</strong>
+
+        </div>
+
+        <div class="pwa-detail-row">
+
+          <span>Last confirmed backup</span>
+
+          <strong>
+
+            ${safe(formatBackupDate(getLastBackup()))}
+
+          </strong>
+
+        </div>
+
+        <p class="muted">
+
+          Your fitness data is stored locally in this
+          app's browser storage. There is no account,
+          cloud database or automatic data sharing.
+
+        </p>
+
+        <button
+          class="full pwa-primary"
+          onclick="downloadFitnessBackup()">
+
+          Download Full Backup
+
+        </button>
+
+        <button
+          class="full secondary"
+          onclick="confirmFitnessBackup()">
+
+          I've Saved My Backup
+
+        </button>
+
+        <p class="pwa-note">
+
+          Full backups contain your settings and activity
+          history. Use the existing import function in
+          Settings to restore a compatible backup.
+
+          Clearing browser or app storage may permanently
+          remove your records. Local storage and exported
+          backup files are not encrypted by this app.
+
+        </p>
+
+      </div>
+    `;
+  }
+
+  /* RESET SETTINGS CARD */
+
+  function resetCard() {
+    const counts = activityCounts();
+
+    const rows = [
+      ["Strength sets", counts.sets],
+      ["Running sessions", counts.runs],
+      ["Food entries", counts.foods],
+      ["Weight entries", counts.weights],
+      ["Body measurements", counts.measurements],
+      ["Recovery assessments", counts.recovery],
+      ["Weekly reviews", counts.reviews],
+      ["Supplement logs", counts.supplements],
+      ["Hydration days", counts.hydration]
+    ];
+
+    return `
+      <div class="card pwa-reset-card">
+
+        <div class="pwa-eyebrow pwa-red">
+          DATA MANAGEMENT
+        </div>
+
+        <h2>Reset Activity Data</h2>
+
+        <p class="muted">
+
+          Clear your recorded activity while keeping
+          your training program and app configuration.
+
+        </p>
+
+        <div class="pwa-context">
+
+          <strong>
+            ${totalActivityRecords()} stored activity records
+          </strong>
+
+          <p>
+            Includes workouts, nutrition, recovery
+            and other tracking records.
+          </p>
+
+        </div>
+
+        <button
+          class="full pwa-danger-outline"
+          onclick="toggleFitnessReset()">
+
+          ${resetExpanded
+            ? "Cancel Reset"
+            : "Review Reset Options"}
+
+        </button>
+
+        ${resetExpanded ? `
+
+          <div class="pwa-reset-details">
+
+            <h3>Records to be deleted</h3>
+
+            ${rows.map(([label, count]) => `
+              <div class="pwa-detail-row">
+
+                <span>${safe(label)}</span>
+
+                <strong>${count}</strong>
+
+              </div>
+            `).join("")}
+
+            <h3>Configuration to be preserved</h3>
+
+            <ul class="pwa-preserved-list">
+
+              <li>Training program and start date</li>
+              <li>Calorie and macro targets</li>
+              <li>Configured starting weight</li>
+              <li>Saved meals and food favorites</li>
+              <li>Supplement configuration</li>
+              <li>Hydration goal</li>
+              <li>App installation and offline setup</li>
+
+            </ul>
+
+            <div class="pwa-warning">
+
+              This deletes all activity history,
+              not just the current training program.
+              Download a backup first if you want
+              to retain any existing records.
+
+            </div>
+
+            <button
+              class="full secondary"
+              onclick="downloadFitnessBackup()">
+
+              Download Backup Before Reset
+
+            </button>
+
+            <label>
+
+              Type RESET to confirm
+
+            </label>
+
+            <input
+              id="fitnessResetConfirmation"
+              type="text"
+              autocomplete="off"
+              autocorrect="off"
+              spellcheck="false"
+              placeholder="RESET">
+
+            <button
+              class="full pwa-danger"
+              onclick="resetFitnessActivity()">
+
+              Permanently Reset Activity Data
+
+            </button>
+
+          </div>
+
+        ` : ""}
+
+      </div>
+    `;
+  }
+
+  /* ABOUT CARD */
+
+  function aboutCard() {
+    return `
+      <div class="card">
+
+        <div class="pwa-eyebrow">
+          ABOUT
+        </div>
+
+        <h2>Fitness Tracker</h2>
+
+        <div class="pwa-version">
+          Version ${VERSION}
+        </div>
+
+        <p class="muted">
+
+          Your personal lifetime fitness tracker,
+          built around structured training programs,
+          independent workouts and continuous improvement.
+
+        </p>
+
+        <div class="pwa-feature-list">
+
+          <span>✓ Lifetime workout tracking</span>
+          <span>✓ Guided training programs</span>
+          <span>✓ Treadmill running coach</span>
+          <span>✓ Nutrition and supplement tracking</span>
+          <span>✓ Recovery assessments</span>
+          <span>✓ Lifetime personal records</span>
+          <span>✓ Program and lifetime reports</span>
+          <span>✓ Local data storage</span>
+          <span>✓ Offline-capable app</span>
+
+        </div>
+
+        <p class="pwa-note">
+
+          Training programs are temporary.
+          Your fitness history continues with you.
+
+        </p>
+
+      </div>
+    `;
+  }
+
+  /* MAIN SETTINGS RENDER */
+
+  function renderSettings() {
+    const container = $("pwaSettings");
+
+    if (!container) return;
+
+    // Preserve the confirmation field while typing.
+    const confirmation = $("fitnessResetConfirmation");
+
+    const confirmationValue =
+      confirmation ? confirmation.value : "";
+
+    const wasFocused =
+      confirmation &&
+      document.activeElement === confirmation;
+
+    container.innerHTML =
+      installationCard() +
+      connectionCard() +
+      backupCard() +
+      resetCard() +
+      aboutCard();
+
+    const newConfirmation = $("fitnessResetConfirmation");
+
+    if (newConfirmation) {
+      newConfirmation.value = confirmationValue;
+
+      if (wasFocused) {
+        newConfirmation.focus();
+      }
+    }
+  }
+
+  function renderPWA() {
+    renderConnectionStatus();
+    renderUpdateBanner();
+    renderBackupReminder();
+    renderSettings();
+  }
+
+  /* STYLING */
+
+  const style = document.createElement("style");
+
+  style.textContent = `
+
+    html {
+      overscroll-behavior-y: none;
+    }
+
+    body {
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    #pwaSettings .card {
+      margin-bottom: 16px;
+    }
+
+    #pwaSettings h2 {
+      margin: 10px 0 15px;
+    }
+
+    #pwaSettings h3 {
+      font-size: 14px;
+      margin: 20px 0 12px;
+    }
+
+    #pwaSettings button.full,
+    #pwaBackupReminder button.full,
+    #pwaUpdateBanner button.full {
+      margin-top: 9px;
+    }
+
+    .pwa-status {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+      color: var(--muted, #94a3b8);
+      margin: 8px 0 15px;
+    }
+
+    .pwa-status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .pwa-eyebrow {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 1.1px;
+      color: #4ade80;
+    }
+
+    .pwa-amber {
+      color: #fbbf24;
+    }
+
+    .pwa-red {
+      color: #f87171;
+    }
+
+    .pwa-primary {
+      background: #4ade80 !important;
+      color: #102419 !important;
+      font-weight: 700;
+    }
+
+    .pwa-danger {
+      background: #dc2626 !important;
+      color: #ffffff !important;
+      font-weight: 700;
+    }
+
+    .pwa-danger-outline {
+      background: rgba(248,113,113,.07) !important;
+      border: 1px solid rgba(248,113,113,.35) !important;
+      color: #f87171 !important;
+    }
+
+    .pwa-reset-card {
+      border-top: 3px solid #f87171 !important;
+    }
+
+    .pwa-update-card {
+      border-top: 3px solid #4ade80 !important;
+    }
+
+    .pwa-backup-reminder {
+      border-top: 3px solid #fbbf24 !important;
+    }
+
+    .pwa-detail-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 0;
+      border-bottom: 1px solid var(--border, #303844);
+      font-size: 12px;
+    }
+
+    .pwa-detail-row span {
+      color: var(--muted, #94a3b8);
+    }
+
+    .pwa-detail-row strong {
+      text-align: right;
+      overflow-wrap: anywhere;
+    }
+
+    .pwa-context {
+      background: rgba(148,163,184,.07);
+      border-radius: 10px;
+      padding: 13px;
+      margin: 14px 0;
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .pwa-context p {
+      margin: 6px 0 0;
+      color: var(--muted, #94a3b8);
+    }
+
+    .pwa-warning {
+      border: 1px solid rgba(248,113,113,.30);
+      background: rgba(248,113,113,.08);
+      color: #fca5a5;
+      border-radius: 10px;
+      padding: 14px;
+      margin: 18px 0;
+      font-size: 12px;
+      line-height: 1.7;
+    }
+
+    .pwa-reset-details {
+      margin-top: 20px;
+    }
+
+    .pwa-reset-details label {
+      display: block;
+      margin-top: 20px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .pwa-preserved-list {
+      padding-left: 20px;
+      font-size: 12px;
+      line-height: 2;
+      color: var(--muted, #94a3b8);
+    }
+
+    .pwa-note {
+      font-size: 11px;
+      color: var(--muted, #94a3b8);
+      line-height: 1.7;
+      margin-top: 14px;
+    }
+
+    .pwa-version {
+      display: inline-block;
+      background: rgba(74,222,128,.10);
+      color: #4ade80;
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .pwa-feature-list {
+      display: grid;
+      gap: 11px;
+      font-size: 12px;
+      margin: 20px 0;
+      color: #4ade80;
+    }
+
+  `;
+
+  document.head.appendChild(style);
+
+  /* INSTALL APP MANAGEMENT */
+
+  function installPWA() {
+    const todayPage = $("today");
+    const settingsPage = $("settings");
+
+    if (!todayPage || !settingsPage) return;
+
+    if (!$("pwaConnectionStatus")) {
+      const status = document.createElement("div");
+
+      status.id = "pwaConnectionStatus";
+
+      const heading = todayPage.querySelector("h1");
+
+      if (heading) {
+        heading.after(status);
+      } else {
+        todayPage.prepend(status);
+      }
+    }
+
+    if (!$("pwaUpdateBanner")) {
+      const banner = document.createElement("div");
+
+      banner.id = "pwaUpdateBanner";
+
+      $("pwaConnectionStatus").after(banner);
+    }
+
+    if (!$("pwaBackupReminder")) {
+      const reminder = document.createElement("div");
+
+      reminder.id = "pwaBackupReminder";
+
+      todayPage.appendChild(reminder);
+    }
+
+    if (!$("pwaSettings")) {
+      const settings = document.createElement("div");
+
+      settings.id = "pwaSettings";
+
+      settingsPage.appendChild(settings);
+    }
+
+    const previousNavigate = navigate;
+
+    navigate = function (page) {
+      previousNavigate.apply(this, arguments);
+
+      if (page === "settings" || page === "today") {
+        renderPWA();
+      }
+    };
+
+    window.addEventListener("online", function () {
+      renderPWA();
+      window.checkFitnessUpdates(true);
+    });
+
+    window.addEventListener("offline", function () {
+      renderPWA();
+    });
+
+    document.addEventListener(
+      "visibilitychange",
+      function () {
+        if (document.visibilityState === "visible") {
+          renderPWA();
+
+          if (navigator.onLine) {
+            window.checkFitnessUpdates(true);
+          }
+        }
+      }
+    );
+
+    renderPWA();
+    registerServiceWorker();
+  }
+
+  window.renderPWA = renderPWA;
+
+  installPWA();
 
 })();
