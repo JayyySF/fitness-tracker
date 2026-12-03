@@ -1,53 +1,37 @@
 
-/* Fitness Tracker V6.0 — Recovery & Weekly Check-ins */
+/* Fitness Tracker — Lifetime Recovery & Assessments V8.2 */
 
-(() => {
+(function () {
   "use strict";
 
-  const round = (n, d = 1) =>
-    Number(Number(n).toFixed(d));
+  let selectedDate = today();
+  let selectedWeek = null;
+  let selectedMode = "daily";
 
-  const clamp = (n, min, max) =>
-    Math.max(min, Math.min(max, n));
+  const DAY_MS = 86400000;
 
-  const esc = value => String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+  const DAILY_RATINGS = [
+    ["energy", "Energy", "Very low", "Excellent"],
+    ["sleepQuality", "Sleep quality", "Very poor", "Excellent"],
+    ["soreness", "Muscle soreness", "None", "Very sore"],
+    ["stress", "Stress", "Very low", "Very high"],
+    ["motivation", "Motivation", "Very low", "Excellent"]
+  ];
 
-  const numeric = n =>
-    n !== null &&
-    n !== undefined &&
-    n !== "" &&
-    Number.isFinite(Number(n));
+  const WEEKLY_RATINGS = [
+    ["energy", "Overall energy", "Very low", "Excellent"],
+    ["sleepQuality", "Sleep quality", "Very poor", "Excellent"],
+    ["soreness", "Muscle soreness", "None", "Very sore"],
+    ["hunger", "Hunger", "Very low", "Very high"],
+    ["stress", "Stress", "Very low", "Very high"],
+    ["difficulty", "Workout difficulty", "Very easy", "Very hard"],
+    ["motivation", "Motivation", "Very low", "Excellent"],
+    ["nutrition", "Nutrition adherence", "Very poor", "Excellent"],
+    ["strengthFeeling", "Strength performance", "Very poor", "Excellent"],
+    ["runningFeeling", "Running performance", "Very poor", "Excellent"]
+  ];
 
-  const avg = values => {
-    const valid = values
-      .filter(numeric)
-      .map(Number);
-
-    return valid.length
-      ? valid.reduce((a, b) => a + b, 0) /
-        valid.length
-      : null;
-  };
-
-  function addDays(date, days) {
-    const d = new Date(date + "T12:00:00");
-    d.setDate(d.getDate() + days);
-    return dateKey(d);
-  }
-
-  function shortDate(date) {
-    return new Date(
-      date + "T12:00:00"
-    ).toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric"
-    });
-  }
+  /* DATA INITIALIZATION */
 
   function initializeRecovery() {
     if (!Array.isArray(data.recoveryLogs)) {
@@ -59,137 +43,136 @@
     }
   }
 
-  initializeRecovery();
+  function safe(value) {
+    return escapeHTML(String(value ?? ""));
+  }
 
-  let selectedDate = today();
-  let selectedWeek = trainingWeek();
+  function addDays(date, days) {
+    return new Date(
+      Date.parse(date + "T00:00:00Z") +
+      days * DAY_MS
+    ).toISOString().slice(0, 10);
+  }
 
-  let dailyDraft = null;
-  let weeklyDraft = null;
+  function formatDate(date) {
+    return new Date(date + "T12:00:00")
+      .toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric"
+      });
+  }
 
-  const dailyFields = [
-    {
-      key: "energy",
-      label: "Energy",
-      low: "Exhausted",
-      high: "Excellent"
-    },
-    {
-      key: "sleepQuality",
-      label: "Sleep quality",
-      low: "Very poor",
-      high: "Excellent"
-    },
-    {
-      key: "soreness",
-      label: "Muscle soreness",
-      low: "None",
-      high: "Very sore"
-    },
-    {
-      key: "stress",
-      label: "Stress",
-      low: "Very low",
-      high: "Very high"
-    },
-    {
-      key: "motivation",
-      label: "Motivation",
-      low: "Very low",
-      high: "Very high"
+  function average(values) {
+    const valid = values
+      .filter(v => v !== null && v !== undefined && v !== "")
+      .map(Number)
+      .filter(Number.isFinite);
+
+    return valid.length
+      ? valid.reduce((a, b) => a + b, 0) / valid.length
+      : null;
+  }
+
+  function formatNumber(value, decimals = 0) {
+    return value === null || !Number.isFinite(value)
+      ? "—"
+      : value.toFixed(decimals);
+  }
+
+  function statusFor(date = today()) {
+    if (typeof window.programStatus === "function") {
+      return window.programStatus(date);
     }
-  ];
 
-  const weeklyFields = [
-    {
-      key: "energy",
-      label: "Overall energy",
-      low: "Very low",
-      high: "Excellent"
-    },
-    {
-      key: "sleepQuality",
-      label: "Sleep quality",
-      low: "Very poor",
-      high: "Excellent"
-    },
-    {
-      key: "soreness",
-      label: "Muscle soreness",
-      low: "None",
-      high: "Very sore"
-    },
-    {
-      key: "hunger",
-      label: "Hunger",
-      low: "Very low",
-      high: "Very hungry"
-    },
-    {
-      key: "stress",
-      label: "Stress",
-      low: "Very low",
-      high: "Very high"
-    },
-    {
-      key: "difficulty",
-      label: "Workout difficulty",
-      low: "Very easy",
-      high: "Very hard"
-    },
-    {
-      key: "motivation",
-      label: "Motivation",
-      low: "Very low",
-      high: "Excellent"
-    },
-    {
-      key: "nutrition",
-      label: "Nutrition consistency",
-      low: "Very poor",
-      high: "Excellent"
-    }
-  ];
+    const start = data.settings.startDate;
 
-  function emptyDaily(date) {
+    const elapsed = Math.floor(
+      (Date.parse(date) - Date.parse(start)) / DAY_MS
+    );
+
     return {
-      date,
-      sleepHours: "",
-      energy: null,
-      sleepQuality: null,
-      soreness: null,
-      stress: null,
-      motivation: null,
-      restingHR: "",
-      hrv: "",
-      notes: ""
+      start,
+      end: addDays(start, 83),
+      before: elapsed < 0,
+      active: elapsed >= 0 && elapsed < 84,
+      finished: elapsed >= 84,
+      week: elapsed < 0
+        ? 0
+        : Math.min(12, Math.floor(elapsed / 7) + 1)
     };
   }
 
-  function emptyWeekly(week) {
+  /* RECOVERY SCORE */
+
+  function recoveryScore(entry) {
+    const positive = value =>
+      (Number(value) - 1) / 4;
+
+    const negative = value =>
+      (5 - Number(value)) / 4;
+
+    const sleep = Math.min(
+      1,
+      Math.max(0, Number(entry.sleepHours) / 8)
+    );
+
+    const score =
+      positive(entry.energy) * 25 +
+      positive(entry.sleepQuality) * 20 +
+      sleep * 20 +
+      negative(entry.soreness) * 15 +
+      negative(entry.stress) * 10 +
+      positive(entry.motivation) * 10;
+
+    return Math.round(
+      Math.max(0, Math.min(100, score))
+    );
+  }
+
+  function scoreLabel(score) {
+    if (score >= 85) {
+      return {
+        label: "Excellent",
+        color: "#4ade80",
+        advice:
+          "Your recorded recovery indicators are strong. " +
+          "Follow your planned workout if you feel well."
+      };
+    }
+
+    if (score >= 70) {
+      return {
+        label: "Good",
+        color: "#86efac",
+        advice:
+          "Your recovery indicators look generally positive. " +
+          "Monitor how you feel during training."
+      };
+    }
+
+    if (score >= 55) {
+      return {
+        label: "Moderate",
+        color: "#fbbf24",
+        advice:
+          "Pay attention to fatigue and consider reducing " +
+          "training intensity if needed."
+      };
+    }
+
     return {
-      week,
-      date: today(),
-      energy: null,
-      sleepQuality: null,
-      soreness: null,
-      hunger: null,
-      stress: null,
-      difficulty: null,
-      motivation: null,
-      nutrition: null,
-      weight: "",
-      waist: "",
-      strengthFeeling: "",
-      runningFeeling: "",
-      pain: "",
-      wins: "",
-      challenges: "",
-      notes: ""
+      label: "Low",
+      color: "#fb923c",
+      advice:
+        "Consider additional rest or a lighter workout. " +
+        "Do not push through unusual pain or illness."
     };
   }
 
-  function getDaily(date) {
+  /* DAILY RECOVERY */
+
+  function getDailyEntry(date) {
     initializeRecovery();
 
     return data.recoveryLogs.find(
@@ -197,1951 +180,1666 @@
     );
   }
 
-  function getWeekly(week) {
-    initializeRecovery();
+  function ratingInput(
+    prefix,
+    key,
+    label,
+    low,
+    high,
+    value
+  ) {
+    const current = Number(value ?? 3);
 
-    return data.weeklyReviews.find(
-      entry => Number(entry.week) === Number(week)
-    );
-  }
-
-  function loadDailyDraft() {
-    dailyDraft = {
-      ...emptyDaily(selectedDate),
-      ...(getDaily(selectedDate) || {})
-    };
-  }
-
-  function loadWeeklyDraft() {
-    weeklyDraft = {
-      ...emptyWeekly(selectedWeek),
-      ...(getWeekly(selectedWeek) || {})
-    };
-  }
-
-  function ratingValid(value) {
-    return numeric(value) &&
-      Number.isInteger(Number(value)) &&
-      Number(value) >= 1 &&
-      Number(value) <= 5;
-  }
-
-  /*
-    Subjective recovery score.
-
-    Energy: 25%
-    Sleep quality: 20%
-    Sleep duration: 20%
-    Soreness: 15%
-    Stress: 10%
-    Motivation: 10%
-
-    This is a wellness heuristic,
-    not a medical or physiological
-    readiness measurement.
-  */
-
-  function recoveryScore(entry) {
-    if (!entry) return null;
-
-    const required = [
-      "energy",
-      "sleepQuality",
-      "soreness",
-      "stress",
-      "motivation"
-    ];
-
-    if (!required.every(
-      key => ratingValid(entry[key])
-    )) return null;
-
-    if (
-      !numeric(entry.sleepHours) ||
-      Number(entry.sleepHours) < 0 ||
-      Number(entry.sleepHours) > 24
-    ) return null;
-
-    const positive = n =>
-      (Number(n) - 1) / 4 * 100;
-
-    const negative = n =>
-      (5 - Number(n)) / 4 * 100;
-
-    const sleep = clamp(
-      Number(entry.sleepHours) / 8 * 100,
-      0,
-      100
-    );
-
-    const score =
-      positive(entry.energy) * 0.25 +
-      positive(entry.sleepQuality) * 0.20 +
-      sleep * 0.20 +
-      negative(entry.soreness) * 0.15 +
-      negative(entry.stress) * 0.10 +
-      positive(entry.motivation) * 0.10;
-
-    return Math.round(score);
-  }
-
-  function recoveryStatus(score) {
-    if (score === null) {
-      return {
-        label: "Not recorded",
-        color: "#94a3b8",
-        advice: "Complete a daily check-in to begin tracking."
-      };
-    }
-
-    if (score >= 80) {
-      return {
-        label: "Feeling recovered",
-        color: "#4ade80",
-        advice:
-          "Your reported wellness is favorable. Follow your planned workout if you feel comfortable."
-      };
-    }
-
-    if (score >= 60) {
-      return {
-        label: "Moderate recovery",
-        color: "#60a5fa",
-        advice:
-          "Pay attention to your warm-up and adjust intensity if you feel unusually fatigued."
-      };
-    }
-
-    if (score >= 40) {
-      return {
-        label: "Recovery needs attention",
-        color: "#fbbf24",
-        advice:
-          "Consider lighter weights, fewer sets or an easier run. Prioritize sleep and nutrition."
-      };
-    }
-
-    return {
-      label: "Low reported recovery",
-      color: "#f87171",
-      advice:
-        "Consider rest or gentle activity rather than a demanding workout."
-    };
-  }
-
-  function metric(label, value, detail = "") {
-    return `
-      <div class="rc-metric">
-        <div class="rc-label">
-          ${esc(label)}
-        </div>
-
-        <div class="rc-value">
-          ${esc(value)}
-        </div>
-
-        ${detail
-          ? `<div class="rc-label">
-              ${esc(detail)}
-            </div>`
-          : ""}
-      </div>
-    `;
-  }
-
-  function ratingControl(field, draft, group) {
     return `
       <div class="rc-rating">
 
-        <div class="rc-between">
-          <strong>${esc(field.label)}</strong>
+        <label>${safe(label)}</label>
 
-          <span class="rc-rating-value">
-            ${ratingValid(draft[field.key])
-              ? draft[field.key] + "/5"
-              : "—"}
-          </span>
-        </div>
+        <div class="rc-rating-options">
 
-        <div class="rc-rating-buttons">
-          ${[1,2,3,4,5].map(n => `
-            <button
-              type="button"
-              data-rc-group="${group}"
-              data-rc-key="${field.key}"
-              data-rc-value="${n}"
-              aria-pressed="${
-                Number(draft[field.key]) === n
-              }"
-              class="${
-                Number(draft[field.key]) === n
-                  ? "rc-selected"
-                  : ""
-              }">
-              ${n}
-            </button>
+          ${[1, 2, 3, 4, 5].map(number => `
+            <label class="rc-rating-option">
+
+              <input
+                type="radio"
+                name="${prefix}-${key}"
+                value="${number}"
+                ${number === current ? "checked" : ""}>
+
+              <span>${number}</span>
+
+            </label>
           `).join("")}
+
         </div>
 
-        <div class="rc-between rc-label">
-          <span>${esc(field.low)}</span>
-          <span>${esc(field.high)}</span>
+        <div class="rc-rating-labels">
+          <span>${safe(low)}</span>
+          <span>${safe(high)}</span>
         </div>
 
       </div>
     `;
   }
 
-  function numericField(
-    id,
-    label,
-    val,
-    min,
-    max,
-    step,
-    placeholder = ""
-  ) {
-    return `
-      <label for="${id}">
-        ${esc(label)}
-      </label>
-
-      <input
-        id="${id}"
-        type="number"
-        min="${min}"
-        max="${max}"
-        step="${step}"
-        value="${esc(val ?? "")}"
-        placeholder="${esc(placeholder)}">
-    `;
-  }
-
-  function textField(id, label, val, placeholder) {
-    return `
-      <label for="${id}">
-        ${esc(label)}
-      </label>
-
-      <textarea
-        id="${id}"
-        rows="3"
-        placeholder="${esc(placeholder)}"
-      >${esc(val ?? "")}</textarea>
-    `;
-  }
-
-  function scoreRing(score) {
-    const status = recoveryStatus(score);
-    const circumference = 2 * Math.PI * 76;
-
-    return `
-      <div class="rc-ring">
-        <svg viewBox="0 0 200 200">
-          <circle
-            cx="100"
-            cy="100"
-            r="76"
-            stroke="#303844"
-            stroke-width="10"
-            fill="none"/>
-
-          <circle
-            cx="100"
-            cy="100"
-            r="76"
-            stroke="${status.color}"
-            stroke-width="10"
-            stroke-linecap="round"
-            fill="none"
-            stroke-dasharray="${
-              circumference * (score ?? 0) / 100
-            } ${circumference}"
-            transform="rotate(-90 100 100)"/>
-        </svg>
-
-        <div class="rc-ring-center">
-          <div
-            class="rc-score"
-            style="color:${status.color}">
-            ${score === null ? "—" : score}
-          </div>
-
-          <div class="rc-label">
-            OUT OF 100
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  function recentLogs(days = 7) {
-    initializeRecovery();
-
-    const start = addDays(today(), -(days - 1));
-
-    return data.recoveryLogs
-      .filter(entry =>
-        entry.date >= start &&
-        entry.date <= today()
-      )
-      .slice()
-      .sort((a, b) =>
-        a.date.localeCompare(b.date)
-      );
-  }
-
-  function recoveryChart() {
-    const dates = Array.from(
-      {length: 7},
-      (_, i) => addDays(today(), i - 6)
+  function readRating(prefix, key) {
+    const input = document.querySelector(
+      `input[name="${prefix}-${key}"]:checked`
     );
 
-    const points = dates.map(date => ({
-      date,
-      score: recoveryScore(getDaily(date))
-    }));
-
-    const valid = points.filter(
-      p => p.score !== null
-    );
-
-    if (!valid.length) {
-      return `
-        <div class="rc-empty">
-          Your recovery trend will appear
-          after your first daily check-in.
-        </div>
-      `;
-    }
-
-    const x = i => 32 + i * 46;
-    const y = score => 12 + (100 - score) * 1.1;
-
-    let svg = `
-      <svg
-        viewBox="0 0 330 155"
-        class="rc-chart"
-        role="img"
-        aria-label="Seven-day recovery score">
-    `;
-
-    [0,25,50,75,100].forEach(score => {
-      svg += `
-        <line
-          x1="32"
-          x2="308"
-          y1="${y(score)}"
-          y2="${y(score)}"
-          stroke="#303844"
-          stroke-dasharray="3 4"/>
-
-        <text
-          x="24"
-          y="${y(score)+3}"
-          fill="#9ca3af"
-          font-size="9"
-          text-anchor="end">
-          ${score}
-        </text>
-      `;
-    });
-
-    points.forEach((point, i) => {
-      if (
-        i > 0 &&
-        point.score !== null &&
-        points[i-1].score !== null
-      ) {
-        svg += `
-          <line
-            x1="${x(i-1)}"
-            y1="${y(points[i-1].score)}"
-            x2="${x(i)}"
-            y2="${y(point.score)}"
-            stroke="#4ade80"
-            stroke-width="2.5"
-            stroke-linecap="round"/>
-        `;
-      }
-
-      if (point.score !== null) {
-        svg += `
-          <circle
-            cx="${x(i)}"
-            cy="${y(point.score)}"
-            r="4"
-            fill="${
-              recoveryStatus(point.score).color
-            }">
-            <title>
-              ${esc(shortDate(point.date))}:
-              ${point.score}/100
-            </title>
-          </circle>
-        `;
-      }
-
-      const label = new Date(
-        point.date + "T12:00:00"
-      ).toLocaleDateString("en-US", {
-        weekday: "short"
-      });
-
-      svg += `
-        <text
-          x="${x(i)}"
-          y="144"
-          text-anchor="middle"
-          fill="#9ca3af"
-          font-size="10">
-          ${esc(label)}
-        </text>
-      `;
-    });
-
-    return svg + "</svg>";
+    return input ? Number(input.value) : 3;
   }
 
-  function renderRecoveryOverview() {
-    const current = getDaily(today());
-    const score = recoveryScore(current);
-    const status = recoveryStatus(score);
+  function readOptionalNumber(id, min, max) {
+    const input = $(id);
 
-    const logs = recentLogs();
+    if (!input || input.value === "") return null;
 
-    const averageScore = avg(
-      logs.map(recoveryScore)
-    );
-
-    const averageSleep = avg(
-      logs.map(entry => entry.sleepHours)
-    );
-
-    return `
-      <div class="card rc-hero">
-
-        <div class="rc-label">
-          DAILY WELLNESS
-        </div>
-
-        <h2>Recovery Overview</h2>
-
-        ${scoreRing(score)}
-
-        <div class="rc-center">
-          <h3 style="color:${status.color}">
-            ${esc(status.label)}
-          </h3>
-
-          <p class="rc-label">
-            ${esc(status.advice)}
-          </p>
-        </div>
-
-        <div class="rc-grid">
-          ${metric(
-            "Today's sleep",
-            numeric(current?.sleepHours)
-              ? round(current.sleepHours) + " hrs"
-              : "—"
-          )}
-
-          ${metric(
-            "Energy",
-            ratingValid(current?.energy)
-              ? current.energy + "/5"
-              : "—"
-          )}
-
-          ${metric(
-            "Soreness",
-            ratingValid(current?.soreness)
-              ? current.soreness + "/5"
-              : "—"
-          )}
-
-          ${metric(
-            "Stress",
-            ratingValid(current?.stress)
-              ? current.stress + "/5"
-              : "—"
-          )}
-        </div>
-
-        <p class="rc-label">
-          This score is based on your own
-          reported wellness. It is not a
-          medical assessment or clearance
-          to exercise.
-        </p>
-
-      </div>
-
-      <div class="card">
-
-        <h2>7-Day Recovery Trend</h2>
-
-        <div class="rc-grid">
-          ${metric(
-            "Average recovery",
-            averageScore === null
-              ? "—"
-              : round(averageScore, 0) + "/100"
-          )}
-
-          ${metric(
-            "Average sleep",
-            averageSleep === null
-              ? "—"
-              : round(averageSleep) + " hrs"
-          )}
-
-          ${metric(
-            "Days logged",
-            logs.length + "/7"
-          )}
-
-          ${metric(
-            "Average energy",
-            avg(logs.map(l => l.energy)) === null
-              ? "—"
-              : round(
-                  avg(logs.map(l => l.energy))
-                ) + "/5"
-          )}
-        </div>
-
-        ${recoveryChart()}
-
-        <p class="rc-label">
-          Missing days are left blank.
-          Averages use recorded entries only.
-        </p>
-
-      </div>
-    `;
-  }
-
-  function renderDailyForm() {
-    if (!dailyDraft) loadDailyDraft();
-
-    const existing = getDaily(selectedDate);
-
-    return `
-      <div class="card" id="rcDailyCard">
-
-        <div class="rc-between">
-          <h2>Daily Check-in</h2>
-
-          <span class="rc-label">
-            ~60 seconds
-          </span>
-        </div>
-
-        <label for="rcDate">
-          Check-in date
-        </label>
-
-        <input
-          id="rcDate"
-          type="date"
-          max="${today()}"
-          value="${esc(selectedDate)}">
-
-        ${existing
-          ? `<p class="rc-success">
-              Check-in already recorded.
-              You can edit it below.
-            </p>`
-          : ""}
-
-        ${numericField(
-          "rcSleep",
-          "Hours slept",
-          dailyDraft.sleepHours,
-          0, 24, 0.1,
-          "e.g. 7.5"
-        )}
-
-        ${dailyFields.map(field =>
-          ratingControl(
-            field,
-            dailyDraft,
-            "daily"
-          )
-        ).join("")}
-
-        <details class="rc-details">
-          <summary>
-            Optional health metrics
-          </summary>
-
-          <p class="rc-label">
-            Enter these manually if you choose.
-            No wearable or health integration
-            is required.
-          </p>
-
-          ${numericField(
-            "rcRestingHR",
-            "Resting heart rate (bpm)",
-            dailyDraft.restingHR,
-            1, 250, 1,
-            "Optional"
-          )}
-
-          ${numericField(
-            "rcHRV",
-            "Heart rate variability (ms)",
-            dailyDraft.hrv,
-            1, 1000, 1,
-            "Optional"
-          )}
-
-          ${textField(
-            "rcDailyNotes",
-            "Notes",
-            dailyDraft.notes,
-            "Anything affecting your recovery?"
-          )}
-        </details>
-
-        <button
-          type="button"
-          class="full"
-          id="rcSaveDaily">
-          ${existing
-            ? "Update Daily Check-in"
-            : "Save Daily Check-in"}
-        </button>
-
-        ${existing
-          ? `<button
-              type="button"
-              class="secondary full"
-              id="rcDeleteDaily"
-              style="margin-top:8px">
-              Delete Check-in
-            </button>`
-          : ""}
-
-      </div>
-    `;
-  }
-
-  function renderWeeklyForm() {
-    if (!weeklyDraft) loadWeeklyDraft();
-
-    const existing = getWeekly(selectedWeek);
-
-    const maxWeek = clamp(
-      trainingWeek(), 1, 12
-    );
-
-    return `
-      <div class="card" id="rcWeeklyCard">
-
-        <div class="rc-between">
-          <h2>Weekly Assessment</h2>
-
-          <span class="rc-label">
-            ~2 minutes
-          </span>
-        </div>
-
-        <p class="rc-label">
-          Complete this near the end of
-          each training week.
-        </p>
-
-        <label for="rcWeek">
-          Program week
-        </label>
-
-        <select id="rcWeek">
-          ${Array.from(
-            {length: maxWeek},
-            (_, i) => i + 1
-          ).map(week => `
-            <option
-              value="${week}"
-              ${week === selectedWeek
-                ? "selected" : ""}>
-              Week ${week}
-              ${getWeekly(week) ? " — Saved" : ""}
-            </option>
-          `).join("")}
-        </select>
-
-        ${existing
-          ? `<p class="rc-success">
-              Weekly assessment saved.
-              You can update it below.
-            </p>`
-          : ""}
-
-        ${weeklyFields.map(field =>
-          ratingControl(
-            field,
-            weeklyDraft,
-            "weekly"
-          )
-        ).join("")}
-
-        <h3>Body Recomposition</h3>
-
-        <div class="rc-grid">
-          <div>
-            ${numericField(
-              "rcWeeklyWeight",
-              "Weight (lbs)",
-              weeklyDraft.weight,
-              1, 1000, 0.1,
-              "Optional"
-            )}
-          </div>
-
-          <div>
-            ${numericField(
-              "rcWeeklyWaist",
-              "Waist (inches)",
-              weeklyDraft.waist,
-              1, 150, 0.1,
-              "Optional"
-            )}
-          </div>
-        </div>
-
-        <p class="rc-label">
-          These are optional weekly snapshots.
-          Continue using the Progress tab
-          for your regular weight and
-          measurement logs.
-        </p>
-
-        <h3>Training Feedback</h3>
-
-        <label for="rcStrengthFeeling">
-          How does your strength feel?
-        </label>
-
-        <select id="rcStrengthFeeling">
-          ${[
-            ["", "Select an option"],
-            ["improving", "Getting stronger"],
-            ["stable", "About the same"],
-            ["declining", "Getting weaker"],
-            ["unsure", "Not sure"]
-          ].map(([key, label]) => `
-            <option
-              value="${key}"
-              ${weeklyDraft.strengthFeeling === key
-                ? "selected" : ""}>
-              ${label}
-            </option>
-          `).join("")}
-        </select>
-
-        <label for="rcRunningFeeling">
-          How does your running feel?
-        </label>
-
-        <select id="rcRunningFeeling">
-          ${[
-            ["", "Select an option"],
-            ["improving", "Getting easier"],
-            ["stable", "About the same"],
-            ["declining", "Getting harder"],
-            ["unsure", "Not sure"]
-          ].map(([key, label]) => `
-            <option
-              value="${key}"
-              ${weeklyDraft.runningFeeling === key
-                ? "selected" : ""}>
-              ${label}
-            </option>
-          `).join("")}
-        </select>
-
-        <label for="rcPain">
-          Any unusual pain or discomfort?
-        </label>
-
-        <select id="rcPain">
-          ${[
-            ["", "Select an option"],
-            ["none", "None"],
-            ["mild", "Mild discomfort"],
-            ["persistent", "Persistent discomfort"],
-            ["significant", "Significant pain"]
-          ].map(([key, label]) => `
-            <option
-              value="${key}"
-              ${weeklyDraft.pain === key
-                ? "selected" : ""}>
-              ${label}
-            </option>
-          `).join("")}
-        </select>
-
-        ${textField(
-          "rcWins",
-          "Biggest wins this week",
-          weeklyDraft.wins,
-          "Strength gains, better runs, consistency..."
-        )}
-
-        ${textField(
-          "rcChallenges",
-          "Biggest challenges",
-          weeklyDraft.challenges,
-          "Fatigue, hunger, scheduling..."
-        )}
-
-        ${textField(
-          "rcWeeklyNotes",
-          "Additional notes",
-          weeklyDraft.notes,
-          "Anything else worth remembering?"
-        )}
-
-        <button
-          type="button"
-          class="full"
-          id="rcSaveWeekly">
-          ${existing
-            ? "Update Weekly Assessment"
-            : "Save Weekly Assessment"}
-        </button>
-
-        ${existing
-          ? `<button
-              type="button"
-              class="secondary full"
-              id="rcDeleteWeekly"
-              style="margin-top:8px">
-              Delete Weekly Assessment
-            </button>`
-          : ""}
-
-      </div>
-    `;
-  }
-
-  function weeklySuggestions(entry) {
-    if (!entry) return [];
-
-    const suggestions = [];
+    const number = Number(input.value);
 
     if (
-      entry.pain === "persistent" ||
-      entry.pain === "significant"
+      !Number.isFinite(number) ||
+      number < min ||
+      number > max
     ) {
-      suggestions.push({
-        title: "Address pain before progressing",
-        text:
-          "Avoid exercises that aggravate pain. Consider evaluation by a qualified healthcare professional.",
-        color: "#f87171"
-      });
+      throw new Error("Invalid value for " + id);
     }
 
-    if (
-      Number(entry.energy) <= 2 ||
-      Number(entry.sleepQuality) <= 2
-    ) {
-      suggestions.push({
-        title: "Prioritize recovery",
-        text:
-          "Review sleep duration, meal timing and training fatigue before increasing workload.",
-        color: "#fbbf24"
-      });
-    }
-
-    if (
-      Number(entry.soreness) >= 4 &&
-      Number(entry.difficulty) >= 4
-    ) {
-      suggestions.push({
-        title: "Review training volume",
-        text:
-          "Consider reducing sets or intensity if soreness and fatigue are affecting performance.",
-        color: "#fbbf24"
-      });
-    }
-
-    if (
-      Number(entry.hunger) >= 4 &&
-      Number(entry.energy) <= 3
-    ) {
-      suggestions.push({
-        title: "Review calorie intake",
-        text:
-          "Persistent hunger and low energy may justify reviewing your calorie intake alongside weight and strength trends.",
-        color: "#60a5fa"
-      });
-    }
-
-    if (Number(entry.nutrition) <= 2) {
-      suggestions.push({
-        title: "Improve nutrition consistency",
-        text:
-          "Focus on meal preparation and consistently reaching your protein target before changing calorie goals.",
-        color: "#60a5fa"
-      });
-    }
-
-    if (Number(entry.stress) >= 4) {
-      suggestions.push({
-        title: "Account for outside stress",
-        text:
-          "Work and life stress can affect training. Adjust workload when needed.",
-        color: "#fbbf24"
-      });
-    }
-
-    if (
-      entry.strengthFeeling === "declining" ||
-      entry.runningFeeling === "declining"
-    ) {
-      suggestions.push({
-        title: "Review performance trends",
-        text:
-          "Compare equivalent workouts in your Progress dashboard. A single difficult week does not necessarily indicate regression.",
-        color: "#60a5fa"
-      });
-    }
-
-    if (!suggestions.length) {
-      suggestions.push({
-        title: "Continue monitoring",
-        text:
-          "No major concerns were flagged by this check-in. Continue your planned program as tolerated.",
-        color: "#4ade80"
-      });
-    }
-
-    return suggestions;
+    return number;
   }
 
-  function renderWeeklyInsights() {
-    const entry = getWeekly(selectedWeek);
+  function saveCollectionEntry(collection, entry, matcher) {
+    const index = collection.findIndex(matcher);
 
-    if (!entry) {
-      return `
-        <div class="card">
-          <h2>Weekly Insights</h2>
-
-          <div class="rc-empty">
-            Save your weekly assessment
-            to receive personalized
-            recovery suggestions.
-          </div>
-        </div>
-      `;
-    }
-
-    return `
-      <div class="card">
-
-        <h2>Week ${selectedWeek} Insights</h2>
-
-        ${weeklySuggestions(entry).map(item => `
-          <div class="rc-insight"
-            style="border-left-color:${item.color}">
-
-            <strong style="color:${item.color}">
-              ${esc(item.title)}
-            </strong>
-
-            <p>${esc(item.text)}</p>
-          </div>
-        `).join("")}
-
-        <p class="rc-label">
-          Suggestions are based on simple
-          rules and your self-reported
-          feedback. They do not automatically
-          change your program or calorie goals.
-        </p>
-
-      </div>
-    `;
-  }
-
-  function renderOptionalMetrics() {
-    const logs = recentLogs(30);
-
-    const hr = logs.filter(
-      l => numeric(l.restingHR)
-    );
-
-    const hrv = logs.filter(
-      l => numeric(l.hrv)
-    );
-
-    if (!hr.length && !hrv.length) {
-      return "";
-    }
-
-    return `
-      <div class="card">
-
-        <h2>Optional Health Metrics</h2>
-
-        <div class="rc-grid">
-          ${metric(
-            "Latest resting HR",
-            hr.length
-              ? hr[hr.length-1].restingHR + " bpm"
-              : "—"
-          )}
-
-          ${metric(
-            "30-day average HR",
-            hr.length
-              ? round(
-                  avg(hr.map(l => l.restingHR))
-                ) + " bpm"
-              : "—"
-          )}
-
-          ${metric(
-            "Latest HRV",
-            hrv.length
-              ? hrv[hrv.length-1].hrv + " ms"
-              : "—"
-          )}
-
-          ${metric(
-            "30-day average HRV",
-            hrv.length
-              ? round(
-                  avg(hrv.map(l => l.hrv))
-                ) + " ms"
-              : "—"
-          )}
-        </div>
-
-        <p class="rc-label">
-          Manually entered data only.
-          Compare measurements taken under
-          similar conditions. These metrics
-          do not affect your recovery score.
-        </p>
-
-      </div>
-    `;
-  }
-
-  function renderHistory() {
-    const logs = data.recoveryLogs
-      .slice()
-      .sort((a,b) =>
-        b.date.localeCompare(a.date)
-      )
-      .slice(0,14);
-
-    const reviews = data.weeklyReviews
-      .slice()
-      .sort((a,b) =>
-        Number(b.week) - Number(a.week)
-      );
-
-    return `
-      <div class="card">
-
-        <h2>Check-in History</h2>
-
-        <h3>Weekly Assessments</h3>
-
-        ${reviews.length
-          ? reviews.map(entry => `
-              <button
-                type="button"
-                class="rc-history-row"
-                data-rc-edit-week="${Number(entry.week)}">
-
-                <div>
-                  <strong>Week ${Number(entry.week)}</strong>
-
-                  <div class="rc-label">
-                    ${esc(shortDate(entry.date))}
-                  </div>
-                </div>
-
-                <span class="rc-success">
-                  Edit
-                </span>
-              </button>
-            `).join("")
-          : `<div class="rc-empty">
-              No weekly assessments yet.
-            </div>`}
-
-        <h3>Recent Daily Check-ins</h3>
-
-        ${logs.length
-          ? logs.map(entry => {
-              const score = recoveryScore(entry);
-              const status = recoveryStatus(score);
-
-              return `
-                <button
-                  type="button"
-                  class="rc-history-row"
-                  data-rc-edit-date="${esc(entry.date)}">
-
-                  <div>
-                    <strong>
-                      ${esc(shortDate(entry.date))}
-                    </strong>
-
-                    <div class="rc-label">
-                      ${numeric(entry.sleepHours)
-                        ? entry.sleepHours + " hrs sleep"
-                        : "Sleep not recorded"}
-                    </div>
-                  </div>
-
-                  <strong
-                    style="color:${status.color}">
-                    ${score === null ? "—" : score + "/100"}
-                  </strong>
-
-                </button>
-              `;
-            }).join("")
-          : `<div class="rc-empty">
-              No daily check-ins yet.
-            </div>`}
-
-      </div>
-    `;
-  }
-
-  function validOptional(value, min, max) {
-    return value === "" ||
-      (
-        numeric(value) &&
-        Number(value) >= min &&
-        Number(value) <= max
-      );
-  }
-
-  function optionalNumber(value) {
-    return value === ""
-      ? null
-      : Number(value);
-  }
-
-  function upsert(collection, key, entry) {
-    const previous = data[collection].slice();
-
-    const index = data[collection].findIndex(
-      item => item[key] === entry[key]
-    );
+    const previous =
+      index >= 0 ? collection[index] : null;
 
     if (index >= 0) {
-      data[collection][index] = entry;
+      collection[index] = entry;
     } else {
-      data[collection].push(entry);
+      collection.push(entry);
     }
 
-    if (!save()) {
-      data[collection] = previous;
+    if (save() === false) {
+      if (index >= 0) {
+        collection[index] = previous;
+      } else {
+        collection.pop();
+      }
+
       return false;
     }
 
     return true;
   }
 
-  function saveDaily() {
-    const draft = dailyDraft;
+  window.changeRecoveryDate = function (date) {
+    if (!date || date > today()) {
+      return notify("Choose today or an earlier date.");
+    }
+
+    selectedDate = date;
+    renderRecovery();
+  };
+
+  window.saveDailyRecovery = function () {
+    initializeRecovery();
+
+    const sleepInput = $("rcSleepHours");
 
     if (
-      !numeric(draft.sleepHours) ||
-      Number(draft.sleepHours) < 0 ||
-      Number(draft.sleepHours) > 24
+      !sleepInput ||
+      sleepInput.value === ""
     ) {
-      return notify("Enter valid sleep hours");
+      return notify("Enter your sleep duration.");
     }
 
-    if (!dailyFields.every(
-      field => ratingValid(draft[field.key])
-    )) {
-      return notify("Complete all five ratings");
-    }
+    const sleepHours = Number(sleepInput.value);
 
     if (
-      !validOptional(
-        draft.restingHR ?? "", 1, 250
-      ) ||
-      !validOptional(
-        draft.hrv ?? "", 1, 1000
-      )
+      !Number.isFinite(sleepHours) ||
+      sleepHours < 0 ||
+      sleepHours > 24
     ) {
-      return notify("Check optional health metrics");
+      return notify("Enter a valid sleep duration.");
     }
+
+    if (selectedDate > today()) {
+      return notify("Future assessments cannot be saved.");
+    }
+
+    let restingHR;
+    let hrv;
+
+    try {
+      restingHR = readOptionalNumber(
+        "rcRestingHR", 1, 300
+      );
+
+      hrv = readOptionalNumber(
+        "rcHRV", 0, 1000
+      );
+    } catch (_) {
+      return notify("Check your heart rate and HRV entries.");
+    }
+
+    const status = statusFor(selectedDate);
 
     const entry = {
-      ...draft,
       date: selectedDate,
-      sleepHours: Number(draft.sleepHours),
-      restingHR: optionalNumber(
-        draft.restingHR ?? ""
-      ),
-      hrv: optionalNumber(
-        draft.hrv ?? ""
-      ),
+      sleepHours,
+      restingHR,
+      hrv,
+      notes: $("rcDailyNotes").value.trim(),
+      officialProgram: status.active,
+      programWeek: status.active ? status.week : null,
       updatedAt: new Date().toISOString()
     };
+
+    DAILY_RATINGS.forEach(([key]) => {
+      entry[key] = readRating("daily", key);
+    });
 
     entry.recoveryScore = recoveryScore(entry);
 
-    if (!upsert(
-      "recoveryLogs", "date", entry
-    )) return;
-
-    loadDailyDraft();
-    render();
-    notify("Daily check-in saved");
-  }
-
-  function saveWeekly() {
-    const draft = weeklyDraft;
-
-    if (!weeklyFields.every(
-      field => ratingValid(draft[field.key])
-    )) {
-      return notify("Complete all weekly ratings");
-    }
-
-    if (
-      !validOptional(
-        draft.weight ?? "", 1, 1000
-      ) ||
-      !validOptional(
-        draft.waist ?? "", 1, 150
-      )
-    ) {
-      return notify("Check weight and waist values");
-    }
-
-    const entry = {
-      ...draft,
-      week: Number(selectedWeek),
-      date: today(),
-      weight: optionalNumber(
-        draft.weight ?? ""
-      ),
-      waist: optionalNumber(
-        draft.waist ?? ""
-      ),
-      updatedAt: new Date().toISOString()
-    };
-
-    if (!upsert(
-      "weeklyReviews", "week", entry
-    )) return;
-
-    loadWeeklyDraft();
-    render();
-    notify("Weekly assessment saved");
-  }
-
-  function deleteCheckIn(collection, key, target) {
-    if (!confirm(
-      "Delete this check-in permanently?"
-    )) return;
-
-    const previous = data[collection].slice();
-
-    data[collection] = data[collection].filter(
-      entry => entry[key] !== target
+    const saved = saveCollectionEntry(
+      data.recoveryLogs,
+      entry,
+      item => item.date === selectedDate
     );
 
-    if (!save()) {
-      data[collection] = previous;
+    if (!saved) return;
+
+    render();
+    renderRecovery();
+
+    notify("Daily recovery assessment saved.");
+  };
+
+  window.deleteDailyRecovery = function (date) {
+    initializeRecovery();
+
+    if (!confirm(
+      "Delete the recovery assessment for " +
+      formatDate(date) + "?"
+    )) return;
+
+    const previous = [...data.recoveryLogs];
+
+    data.recoveryLogs = data.recoveryLogs.filter(
+      entry => entry.date !== date
+    );
+
+    if (save() === false) {
+      data.recoveryLogs = previous;
       return;
     }
 
-    loadDailyDraft();
-    loadWeeklyDraft();
-
     render();
-    notify("Check-in deleted");
-  }
-
-  function bindDraftField(id, draft, key) {
-    const field = $(id);
-
-    if (!field) return;
-
-    const update = event => {
-      draft[key] = event.target.value;
-    };
-
-    field.addEventListener("input", update);
-    field.addEventListener("change", update);
-  }
-
-  function bindRecoveryEvents() {
-    const root = $("recoveryDashboard");
-
-    if (!root) return;
-
-    root.querySelectorAll(
-      "[data-rc-group]"
-    ).forEach(button => {
-      button.onclick = () => {
-        const group = button.dataset.rcGroup;
-        const key = button.dataset.rcKey;
-        const val = Number(
-          button.dataset.rcValue
-        );
-
-        const draft = group === "daily"
-          ? dailyDraft
-          : weeklyDraft;
-
-        draft[key] = val;
-
-        const rating = button.closest(
-          ".rc-rating"
-        );
-
-        rating.querySelectorAll(
-          "[data-rc-value]"
-        ).forEach(b => {
-          const active =
-            Number(b.dataset.rcValue) === val;
-
-          b.classList.toggle(
-            "rc-selected", active
-          );
-
-          b.setAttribute(
-            "aria-pressed",
-            String(active)
-          );
-        });
-
-        rating.querySelector(
-          ".rc-rating-value"
-        ).textContent = val + "/5";
-      };
-    });
-
-    [
-      ["rcSleep", "sleepHours"],
-      ["rcRestingHR", "restingHR"],
-      ["rcHRV", "hrv"],
-      ["rcDailyNotes", "notes"]
-    ].forEach(([id, key]) =>
-      bindDraftField(id, dailyDraft, key)
-    );
-
-    [
-      ["rcWeeklyWeight", "weight"],
-      ["rcWeeklyWaist", "waist"],
-      ["rcStrengthFeeling", "strengthFeeling"],
-      ["rcRunningFeeling", "runningFeeling"],
-      ["rcPain", "pain"],
-      ["rcWins", "wins"],
-      ["rcChallenges", "challenges"],
-      ["rcWeeklyNotes", "notes"]
-    ].forEach(([id, key]) =>
-      bindDraftField(id, weeklyDraft, key)
-    );
-
-    $("rcDate").onchange = event => {
-      const date = event.target.value;
-
-      if (!date || date > today()) {
-        event.target.value = selectedDate;
-        return;
-      }
-
-      selectedDate = date;
-      loadDailyDraft();
-      renderRecovery();
-    };
-
-    $("rcWeek").onchange = event => {
-      selectedWeek = Number(
-        event.target.value
-      );
-
-      loadWeeklyDraft();
-      renderRecovery();
-    };
-
-    $("rcSaveDaily").onclick = saveDaily;
-    $("rcSaveWeekly").onclick = saveWeekly;
-
-    if ($("rcDeleteDaily")) {
-      $("rcDeleteDaily").onclick = () =>
-        deleteCheckIn(
-          "recoveryLogs",
-          "date",
-          selectedDate
-        );
-    }
-
-    if ($("rcDeleteWeekly")) {
-      $("rcDeleteWeekly").onclick = () =>
-        deleteCheckIn(
-          "weeklyReviews",
-          "week",
-          selectedWeek
-        );
-    }
-
-    root.querySelectorAll(
-      "[data-rc-edit-date]"
-    ).forEach(button => {
-      button.onclick = () => {
-        selectedDate =
-          button.dataset.rcEditDate;
-
-        loadDailyDraft();
-        renderRecovery();
-
-        $("rcDailyCard").scrollIntoView({
-          behavior: "smooth",
-          block: "start"
-        });
-      };
-    });
-
-    root.querySelectorAll(
-      "[data-rc-edit-week]"
-    ).forEach(button => {
-      button.onclick = () => {
-        selectedWeek = Number(
-          button.dataset.rcEditWeek
-        );
-
-        loadWeeklyDraft();
-        renderRecovery();
-
-        $("rcWeeklyCard").scrollIntoView({
-          behavior: "smooth",
-          block: "start"
-        });
-      };
-    });
-  }
-
-  function renderRecovery() {
-    initializeRecovery();
-
-    const root = $("recoveryDashboard");
-
-    if (!root) return;
-
-    if (!dailyDraft) loadDailyDraft();
-    if (!weeklyDraft) loadWeeklyDraft();
-
-    root.innerHTML = `
-      <div class="rc-heading">
-
-        <div>
-          <div class="rc-label">
-            WELLNESS & RECOVERY
-          </div>
-
-          <h2>Recovery Center</h2>
-        </div>
-
-        <span class="rc-version">V6.0</span>
-
-      </div>
-
-      ${renderRecoveryOverview()}
-      ${renderDailyForm()}
-      ${renderWeeklyForm()}
-      ${renderWeeklyInsights()}
-      ${renderOptionalMetrics()}
-      ${renderHistory()}
-
-      <p class="rc-label rc-center">
-        Private, local storage.
-        No health integrations.
-      </p>
-    `;
-
-    bindRecoveryEvents();
-  }
-
-  function openRecovery(target) {
-    if (target === "daily") {
-      selectedDate = today();
-      loadDailyDraft();
-    }
-
-    if (target === "weekly") {
-      selectedWeek = trainingWeek();
-      loadWeeklyDraft();
-    }
-
-    navigate("progress");
     renderRecovery();
 
-    const id = target === "weekly"
-      ? "rcWeeklyCard"
-      : "rcDailyCard";
+    notify("Recovery assessment deleted.");
+  };
 
-    $(id)?.scrollIntoView({
-      behavior: "smooth",
-      block: "start"
-    });
+  /* WEEKLY ASSESSMENTS */
+
+  function weekDates(week) {
+    const start = addDays(
+      data.settings.startDate,
+      (week - 1) * 7
+    );
+
+    return {
+      start,
+      end: addDays(start, 6)
+    };
   }
 
-  function renderTodayRecovery() {
+  function getWeeklyEntry(week) {
     initializeRecovery();
 
-    const root = $("todayRecovery");
+    return data.weeklyReviews.find(entry =>
+      Number(entry.week) === Number(week) &&
+      (
+        !entry.programStartDate ||
+        entry.programStartDate === data.settings.startDate
+      )
+    );
+  }
 
-    if (!root) return;
+  function availableWeeks() {
+    const status = statusFor();
 
-    const current = getDaily(today());
-    const score = recoveryScore(current);
-    const status = recoveryStatus(score);
-    const week = trainingWeek();
-    const weekly = getWeekly(week);
+    if (status.before) return 0;
 
-    root.innerHTML = `
-      <div class="card rc-hero">
+    return status.finished ? 12 : status.week;
+  }
 
-        <div class="rc-between">
-          <div>
-            <div class="rc-label">
-              DAILY RECOVERY
-            </div>
+  window.changeRecoveryWeek = function (week) {
+    const number = Number(week);
 
-            <h2 style="margin:6px 0">
-              ${current
-                ? esc(status.label)
-                : "How are you feeling?"}
-            </h2>
+    if (
+      !Number.isInteger(number) ||
+      number < 1 ||
+      number > availableWeeks()
+    ) return;
+
+    selectedWeek = number;
+    renderRecovery();
+  };
+
+  window.saveWeeklyRecovery = function () {
+    initializeRecovery();
+
+    const week = Number(selectedWeek);
+
+    if (
+      !Number.isInteger(week) ||
+      week < 1 ||
+      week > availableWeeks()
+    ) {
+      return notify("This training week is not available yet.");
+    }
+
+    let weight;
+    let waist;
+
+    try {
+      weight = readOptionalNumber(
+        "rcWeeklyWeight", 1, 1500
+      );
+
+      waist = readOptionalNumber(
+        "rcWeeklyWaist", 1, 200
+      );
+    } catch (_) {
+      return notify("Check your weight and waist measurements.");
+    }
+
+    const dates = weekDates(week);
+
+    const entry = {
+      week,
+      date: today(),
+      programStartDate: data.settings.startDate,
+      weekStartDate: dates.start,
+      weekEndDate: dates.end,
+      weight,
+      waist,
+      pain: $("rcWeeklyPain").value.trim(),
+      wins: $("rcWeeklyWins").value.trim(),
+      challenges: $("rcWeeklyChallenges").value.trim(),
+      notes: $("rcWeeklyNotes").value.trim(),
+      updatedAt: new Date().toISOString()
+    };
+
+    WEEKLY_RATINGS.forEach(([key]) => {
+      entry[key] = readRating("weekly", key);
+    });
+
+    const saved = saveCollectionEntry(
+      data.weeklyReviews,
+      entry,
+      item =>
+        Number(item.week) === week &&
+        (
+          !item.programStartDate ||
+          item.programStartDate === data.settings.startDate
+        )
+    );
+
+    if (!saved) return;
+
+    render();
+    renderRecovery();
+
+    notify("Week " + week + " assessment saved.");
+  };
+
+  /* RECOVERY SUMMARY */
+
+  function metric(label, value, color = "") {
+    return `
+      <div class="rc-metric">
+
+        <span>${safe(label)}</span>
+
+        <strong style="${color ? `color:${color}` : ""}">
+          ${safe(value)}
+        </strong>
+
+      </div>
+    `;
+  }
+
+  function scoreCard(entry) {
+    if (!entry) {
+      return `
+        <div class="card">
+
+          <h2>Recovery Score</h2>
+
+          <div class="rc-empty">
+            Complete a daily assessment to calculate
+            your recovery score.
           </div>
 
-          <div
-            class="rc-today-score"
-            style="color:${status.color}">
-            ${score === null ? "—" : score}
-          </div>
+        </div>
+      `;
+    }
+
+    const score = Number.isFinite(
+      Number(entry.recoveryScore)
+    ) && entry.recoveryScore != null
+      ? Number(entry.recoveryScore)
+      : recoveryScore(entry);
+
+    const result = scoreLabel(score);
+
+    return `
+      <div class="card rc-score-card">
+
+        <div class="rc-eyebrow">
+          SELF-REPORTED RECOVERY
         </div>
 
-        ${current
-          ? `
-            <div class="rc-grid"
-              style="margin:12px 0">
+        <div class="rc-score"
+          style="color:${result.color}">
+          ${score}<span>/100</span>
+        </div>
 
-              ${metric(
-                "Sleep",
-                current.sleepHours + " hrs"
-              )}
+        <h2 style="color:${result.color}">
+          ${result.label}
+        </h2>
 
-              ${metric(
-                "Energy",
-                current.energy + "/5"
-              )}
-            </div>
-          `
-          : `<p class="rc-label">
-              Take 60 seconds to log your
-              sleep, energy and recovery.
-            </p>`}
+        <div class="rc-progress">
 
-        <button
-          type="button"
-          class="full"
-          id="rcTodayDaily">
-          ${current
-            ? "View / Edit Daily Check-in"
-            : "Complete Daily Check-in"}
-        </button>
+          <div style="
+            width:${score}%;
+            background:${result.color};
+          "></div>
 
-        <button
-          type="button"
-          class="secondary full"
-          id="rcTodayWeekly"
-          style="margin-top:8px">
-          ${weekly
-            ? "Review Week " + week + " Check-in"
-            : "Week " + week + " Assessment"}
-        </button>
+        </div>
 
-        <p class="rc-label"
-          style="margin-bottom:0">
-          ${weekly
-            ? "Weekly assessment completed."
-            : "Complete your weekly assessment near the end of the week."}
+        <p class="muted">
+          ${safe(result.advice)}
+        </p>
+
+        <p class="rc-disclaimer">
+          This score is a subjective wellness estimate,
+          not a medical assessment or a wearable-derived
+          readiness score.
         </p>
 
       </div>
     `;
-
-    $("rcTodayDaily").onclick = () =>
-      openRecovery("daily");
-
-    $("rcTodayWeekly").onclick = () =>
-      openRecovery("weekly");
   }
+
+  function dailyForm() {
+    const entry = getDailyEntry(selectedDate) || {};
+    const status = statusFor(selectedDate);
+
+    return `
+      <div class="card">
+
+        <div class="rc-eyebrow">
+          LIFETIME RECOVERY TRACKING
+        </div>
+
+        <h2>Daily Recovery Assessment</h2>
+
+        <label>Assessment date</label>
+
+        <input
+          type="date"
+          value="${safe(selectedDate)}"
+          max="${today()}"
+          onchange="changeRecoveryDate(this.value)">
+
+        <div class="rc-context">
+
+          ${status.active
+            ? "Training Program · Week " + status.week
+            : status.before
+              ? "Independent tracking · Before program"
+              : "Independent tracking · After program"}
+
+        </div>
+
+        ${entry.updatedAt ? `
+          <p class="rc-saved">
+            ✓ Assessment already saved — edit below.
+          </p>
+        ` : ""}
+
+        <label>Hours of sleep</label>
+
+        <input
+          id="rcSleepHours"
+          type="number"
+          min="0"
+          max="24"
+          step="0.1"
+          placeholder="7.5"
+          value="${safe(entry.sleepHours)}">
+
+        ${DAILY_RATINGS.map(
+          ([key, label, low, high]) =>
+            ratingInput(
+              "daily", key, label, low, high, entry[key]
+            )
+        ).join("")}
+
+        <div class="rc-divider"></div>
+
+        <h3>Optional Health Metrics</h3>
+
+        <p class="muted">
+          Enter readings manually if available.
+          No wearable connection is required.
+        </p>
+
+        <div class="rc-grid">
+
+          <div>
+
+            <label>Resting HR (BPM)</label>
+
+            <input
+              id="rcRestingHR"
+              type="number"
+              min="1"
+              max="300"
+              placeholder="Optional"
+              value="${safe(entry.restingHR)}">
+
+          </div>
+
+          <div>
+
+            <label>HRV (ms)</label>
+
+            <input
+              id="rcHRV"
+              type="number"
+              min="0"
+              max="1000"
+              step="0.1"
+              placeholder="Optional"
+              value="${safe(entry.hrv)}">
+
+          </div>
+
+        </div>
+
+        <label>Notes</label>
+
+        <textarea
+          id="rcDailyNotes"
+          rows="4"
+          placeholder="How are you feeling today?"
+        >${safe(entry.notes)}</textarea>
+
+        <button
+          class="full rc-primary"
+          onclick="saveDailyRecovery()">
+
+          ${entry.updatedAt
+            ? "Update Daily Assessment"
+            : "Save Daily Assessment"}
+
+        </button>
+
+        ${entry.updatedAt ? `
+          <button
+            class="full secondary"
+            onclick="deleteDailyRecovery('${selectedDate}')">
+            Delete Assessment
+          </button>
+        ` : ""}
+
+      </div>
+    `;
+  }
+
+  /* RECOVERY HISTORY */
+
+  function historyCard() {
+    const start = addDays(today(), -6);
+
+    const all = [...data.recoveryLogs].sort(
+      (a, b) => b.date.localeCompare(a.date)
+    );
+
+    const recent = all.filter(entry =>
+      entry.date >= start && entry.date <= today()
+    );
+
+    const sleep = average(
+      recent.map(entry => entry.sleepHours)
+    );
+
+    const score = average(
+      recent.map(entry => entry.recoveryScore)
+    );
+
+    const heartRate = average(
+      recent.map(entry => entry.restingHR)
+    );
+
+    const hrv = average(
+      recent.map(entry => entry.hrv)
+    );
+
+    return `
+      <div class="card">
+
+        <h2>Last 7 Days</h2>
+
+        <div class="rc-grid">
+
+          ${metric(
+            "Average sleep",
+            sleep === null
+              ? "—"
+              : formatNumber(sleep, 1) + " hr"
+          )}
+
+          ${metric(
+            "Average recovery",
+            score === null
+              ? "—"
+              : formatNumber(score) + "/100",
+            "#4ade80"
+          )}
+
+          ${metric(
+            "Average resting HR",
+            heartRate === null
+              ? "—"
+              : formatNumber(heartRate) + " BPM"
+          )}
+
+          ${metric(
+            "Average HRV",
+            hrv === null
+              ? "—"
+              : formatNumber(hrv, 1) + " ms"
+          )}
+
+        </div>
+
+        <div class="rc-divider"></div>
+
+        <h3>Recovery History</h3>
+
+        <p class="muted">
+          ${all.length} lifetime assessments recorded.
+          Select a date to review or edit it.
+        </p>
+
+        ${all.length ? `
+          <div class="rc-history">
+
+            ${all.map(entry => {
+              const score =
+                entry.recoveryScore ?? recoveryScore(entry);
+
+              const result = scoreLabel(score);
+
+              return `
+                <button
+                  class="rc-history-row"
+                  onclick="openRecoveryEntry('${safe(entry.date)}')">
+
+                  <div>
+
+                    <strong>${formatDate(entry.date)}</strong>
+
+                    <div class="muted">
+                      ${formatNumber(
+                        Number(entry.sleepHours), 1
+                      )} hr sleep
+                      · ${safe(result.label)}
+                    </div>
+
+                  </div>
+
+                  <strong style="color:${result.color}">
+                    ${score}/100
+                  </strong>
+
+                </button>
+              `;
+            }).join("")}
+
+          </div>
+        ` : `
+          <div class="rc-empty">
+            No recovery assessments recorded yet.
+          </div>
+        `}
+
+      </div>
+    `;
+  }
+
+  window.openRecoveryEntry = function (date) {
+    selectedMode = "daily";
+    selectedDate = date;
+
+    renderRecovery();
+
+    $("recoveryDashboard")?.scrollIntoView({
+      behavior: "smooth",
+      block: "start"
+    });
+  };
+
+  /* WEEKLY PROGRAM STATISTICS */
+
+  function weeklyStatistics(week) {
+    const dates = weekDates(week);
+
+    const inRange = entry =>
+      entry.date >= dates.start &&
+      entry.date <= dates.end &&
+      entry.date <= today();
+
+    const sets = (data.sets || []).filter(inRange);
+    const runs = (data.runs || []).filter(inRange);
+    const foods = (data.foods || []).filter(inRange);
+
+    const recovery = data.recoveryLogs.filter(inRange);
+
+    const foodDays = new Set(
+      foods.map(entry => entry.date)
+    ).size;
+
+    const strengthDays = new Set(
+      sets.map(entry => entry.date)
+    ).size;
+
+    const miles = runs.reduce(
+      (total, run) => total + (Number(run.miles) || 0),
+      0
+    );
+
+    const calories = foods.reduce(
+      (total, food) => total + (Number(food.calories) || 0),
+      0
+    );
+
+    const sleep = average(
+      recovery.map(entry => entry.sleepHours)
+    );
+
+    const score = average(
+      recovery.map(entry => entry.recoveryScore)
+    );
+
+    return {
+      strengthDays,
+      runs: runs.length,
+      miles,
+      foodDays,
+      calories: foodDays ? calories / foodDays : null,
+      sleep,
+      score
+    };
+  }
+
+  function weeklySummary(week) {
+    const stats = weeklyStatistics(week);
+
+    return `
+      <div class="card">
+
+        <h2>Week ${week} Snapshot</h2>
+
+        <div class="rc-grid">
+
+          ${metric("Strength days", stats.strengthDays)}
+
+          ${metric("Runs logged", stats.runs)}
+
+          ${metric(
+            "Miles run",
+            formatNumber(stats.miles, 1) + " mi"
+          )}
+
+          ${metric("Nutrition days", stats.foodDays)}
+
+          ${metric(
+            "Average logged calories",
+            formatNumber(stats.calories)
+          )}
+
+          ${metric(
+            "Average sleep",
+            stats.sleep === null
+              ? "—"
+              : formatNumber(stats.sleep, 1) + " hr"
+          )}
+
+          ${metric(
+            "Average recovery",
+            stats.score === null
+              ? "—"
+              : formatNumber(stats.score) + "/100"
+          )}
+
+        </div>
+
+        <p class="rc-disclaimer">
+          Includes activity recorded within this training
+          week. Today's nutrition log may be incomplete.
+        </p>
+
+      </div>
+    `;
+  }
+
+  /* WEEKLY REVIEW FORM */
+
+  function weeklyForm() {
+    const available = availableWeeks();
+
+    if (!available) {
+      return `
+        <div class="card">
+
+          <div class="rc-eyebrow">
+            TRAINING PROGRAM ASSESSMENTS
+          </div>
+
+          <h2>Weekly Check-In</h2>
+
+          <div class="rc-empty">
+
+            Your weekly program assessments will become
+            available on
+            ${formatDate(data.settings.startDate)}.
+
+          </div>
+
+          <p class="muted">
+            You can continue recording daily recovery
+            assessments before your program starts.
+          </p>
+
+        </div>
+      `;
+    }
+
+    if (
+      !selectedWeek ||
+      selectedWeek > available
+    ) {
+      selectedWeek = available;
+    }
+
+    const entry = getWeeklyEntry(selectedWeek) || {};
+    const dates = weekDates(selectedWeek);
+
+    return `
+      <div class="card">
+
+        <div class="rc-eyebrow">
+          TRAINING PROGRAM ASSESSMENTS
+        </div>
+
+        <h2>Weekly Check-In</h2>
+
+        <label>Training week</label>
+
+        <select
+          onchange="changeRecoveryWeek(this.value)">
+
+          ${Array.from({length: 12}, (_, index) => {
+            const week = index + 1;
+            const saved = getWeeklyEntry(week);
+
+            return `
+              <option
+                value="${week}"
+                ${week === selectedWeek ? "selected" : ""}
+                ${week > available ? "disabled" : ""}>
+
+                Week ${week}
+                ${saved
+                  ? " — Completed"
+                  : week > available
+                    ? " — Upcoming"
+                    : ""}
+
+              </option>
+            `;
+          }).join("")}
+
+        </select>
+
+        <div class="rc-context">
+
+          ${formatDate(dates.start)}
+          –
+          ${formatDate(dates.end)}
+
+        </div>
+
+        ${entry.updatedAt ? `
+          <p class="rc-saved">
+            ✓ Weekly assessment already saved.
+          </p>
+        ` : ""}
+
+        ${today() < dates.end ? `
+          <p class="muted">
+            This week is still in progress.
+            You can save a draft assessment and update
+            it at the end of the week.
+          </p>
+        ` : ""}
+
+        <h3>Overall Wellness & Performance</h3>
+
+        ${WEEKLY_RATINGS.map(
+          ([key, label, low, high]) =>
+            ratingInput(
+              "weekly", key, label, low, high, entry[key]
+            )
+        ).join("")}
+
+        <div class="rc-divider"></div>
+
+        <h3>Optional Body Measurements</h3>
+
+        <div class="rc-grid">
+
+          <div>
+
+            <label>Bodyweight (lb)</label>
+
+            <input
+              id="rcWeeklyWeight"
+              type="number"
+              step="0.1"
+              placeholder="Optional"
+              value="${safe(entry.weight)}">
+
+          </div>
+
+          <div>
+
+            <label>Waist (in)</label>
+
+            <input
+              id="rcWeeklyWaist"
+              type="number"
+              step="0.1"
+              placeholder="Optional"
+              value="${safe(entry.waist)}">
+
+          </div>
+
+        </div>
+
+        <p class="rc-disclaimer">
+          These measurements are saved with your weekly
+          review. Use the regular body measurement logger
+          to add them to your lifetime bodyweight charts.
+        </p>
+
+        <div class="rc-divider"></div>
+
+        <h3>Weekly Reflection</h3>
+
+        <label>Pain or discomfort</label>
+
+        <textarea
+          id="rcWeeklyPain"
+          rows="3"
+          placeholder="Any unusual pain or discomfort?"
+        >${safe(entry.pain)}</textarea>
+
+        <label>Wins and accomplishments</label>
+
+        <textarea
+          id="rcWeeklyWins"
+          rows="3"
+          placeholder="What went well this week?"
+        >${safe(entry.wins)}</textarea>
+
+        <label>Challenges</label>
+
+        <textarea
+          id="rcWeeklyChallenges"
+          rows="3"
+          placeholder="What was difficult this week?"
+        >${safe(entry.challenges)}</textarea>
+
+        <label>Additional notes</label>
+
+        <textarea
+          id="rcWeeklyNotes"
+          rows="4"
+          placeholder="Anything to consider for future training?"
+        >${safe(entry.notes)}</textarea>
+
+        <button
+          class="full rc-primary"
+          onclick="saveWeeklyRecovery()">
+
+          ${entry.updatedAt
+            ? "Update Weekly Assessment"
+            : "Save Weekly Assessment"}
+
+        </button>
+
+      </div>
+    ` + weeklySummary(selectedWeek);
+  }
+
+  /* WEEKLY ASSESSMENT TRACKER */
+
+  function weeklyTracker() {
+    const status = statusFor();
+
+    const completed = Array.from(
+      {length: 12},
+      (_, index) => getWeeklyEntry(index + 1)
+    ).filter(Boolean).length;
+
+    return `
+      <div class="card">
+
+        <div class="row">
+
+          <h2>Program Assessments</h2>
+
+          <strong class="green">
+            ${completed}/12
+          </strong>
+
+        </div>
+
+        <div class="rc-progress">
+
+          <div style="
+            width:${completed / 12 * 100}%;
+            background:#4ade80;
+          "></div>
+
+        </div>
+
+        <div class="rc-week-grid">
+
+          ${Array.from({length: 12}, (_, index) => {
+            const week = index + 1;
+            const saved = getWeeklyEntry(week);
+
+            const available =
+              !status.before && week <= status.week;
+
+            return `
+              <button
+                class="rc-week
+                  ${saved ? "complete" : ""}
+                  ${status.active && week === status.week
+                    ? "current"
+                    : ""}"
+                ${available ? "" : "disabled"}
+                onclick="openWeeklyAssessment(${week})">
+
+                <span>W${week}</span>
+
+                <strong>
+                  ${saved ? "✓" : available ? "○" : "—"}
+                </strong>
+
+              </button>
+            `;
+          }).join("")}
+
+        </div>
+
+        <p class="rc-disclaimer">
+          Weekly assessments remain available for review
+          and editing after your program ends.
+        </p>
+
+      </div>
+    `;
+  }
+
+  window.openWeeklyAssessment = function (week) {
+    if (week < 1 || week > availableWeeks()) return;
+
+    selectedMode = "weekly";
+    selectedWeek = week;
+
+    navigate("progress");
+    renderRecovery();
+
+    $("recoveryDashboard")?.scrollIntoView({
+      behavior: "smooth",
+      block: "start"
+    });
+  };
+
+  /* TODAY DASHBOARD */
+
+  function renderTodayRecovery() {
+    const container = $("todayRecovery");
+
+    if (!container) return;
+
+    const entry = getDailyEntry(today());
+    const status = statusFor();
+
+    let dailyContent;
+
+    if (entry) {
+      const score =
+        entry.recoveryScore ?? recoveryScore(entry);
+
+      const result = scoreLabel(score);
+
+      dailyContent = `
+        <div class="rc-grid">
+
+          ${metric(
+            "Recovery score",
+            score + "/100",
+            result.color
+          )}
+
+          ${metric(
+            "Sleep",
+            formatNumber(Number(entry.sleepHours), 1) + " hr"
+          )}
+
+        </div>
+
+        <p style="color:${result.color};font-size:13px;">
+          ${safe(result.label)} recovery
+        </p>
+
+        <p class="muted">
+          ${safe(result.advice)}
+        </p>
+      `;
+    } else {
+      dailyContent = `
+        <p class="muted">
+          Take a moment to record your sleep, energy,
+          soreness and stress before training.
+        </p>
+      `;
+    }
+
+    const weeklyDue =
+      status.active &&
+      new Date().getDay() === 0 &&
+      !getWeeklyEntry(status.week);
+
+    const weeklyReminder = weeklyDue ? `
+      <div class="rc-divider"></div>
+
+      <div class="rc-context">
+
+        <strong>Week ${status.week} check-in due</strong>
+
+        <p>
+          Review your training, nutrition and recovery
+          before beginning the next week.
+        </p>
+
+        <button
+          class="full rc-primary"
+          onclick="openWeeklyAssessment(${status.week})">
+          Complete Weekly Check-In
+        </button>
+
+      </div>
+    ` : "";
+
+    container.innerHTML = `
+      <div class="card rc-today-card">
+
+        <div class="row">
+
+          <div class="rc-eyebrow">
+            DAILY WELLNESS
+          </div>
+
+          ${entry ? `
+            <span class="rc-saved">✓ Logged</span>
+          ` : ""}
+
+        </div>
+
+        <h2>Today's Recovery</h2>
+
+        ${dailyContent}
+
+        <button
+          class="full secondary"
+          onclick="openDailyAssessment()">
+
+          ${entry
+            ? "Review Recovery Assessment"
+            : "Log Daily Recovery"}
+
+        </button>
+
+        ${weeklyReminder}
+
+      </div>
+    `;
+  }
+
+  window.openDailyAssessment = function () {
+    selectedMode = "daily";
+    selectedDate = today();
+
+    navigate("progress");
+    renderRecovery();
+
+    $("recoveryDashboard")?.scrollIntoView({
+      behavior: "smooth",
+      block: "start"
+    });
+  };
+
+  /* MAIN RECOVERY DASHBOARD */
+
+  window.changeRecoveryMode = function (mode) {
+    if (!["daily", "weekly"].includes(mode)) return;
+
+    selectedMode = mode;
+
+    renderRecovery();
+  };
+
+  function renderRecovery() {
+    initializeRecovery();
+
+    const container = $("recoveryDashboard");
+
+    if (!container) return;
+
+    container.innerHTML = `
+      <div class="card rc-header">
+
+        <div class="rc-eyebrow">
+          RECOVERY & WELLNESS
+        </div>
+
+        <h2>Recovery Dashboard</h2>
+
+        <p class="muted">
+          Track your recovery throughout your entire
+          fitness journey, with or without a training plan.
+        </p>
+
+        <div class="rc-mode-buttons">
+
+          <button
+            class="${selectedMode === "daily"
+              ? "rc-primary"
+              : "secondary"}"
+            onclick="changeRecoveryMode('daily')">
+            Daily Recovery
+          </button>
+
+          <button
+            class="${selectedMode === "weekly"
+              ? "rc-primary"
+              : "secondary"}"
+            onclick="changeRecoveryMode('weekly')">
+            Weekly Review
+          </button>
+
+        </div>
+
+      </div>
+
+      ${selectedMode === "daily"
+        ? scoreCard(getDailyEntry(selectedDate)) +
+          dailyForm() +
+          historyCard()
+        : weeklyTracker() +
+          weeklyForm()}
+    `;
+
+    renderTodayRecovery();
+  }
+
+  /* STYLING */
 
   const style = document.createElement("style");
 
   style.textContent = `
-    #recoveryDashboard {
-      margin:24px 0;
+
+    #recoveryDashboard .card,
+    #todayRecovery .card {
+      margin-bottom: 16px;
     }
 
-    #recoveryDashboard .card {
-      margin-bottom:14px;
-      scroll-margin-top:15px;
-    }
-
-    #recoveryDashboard h2 {
-      margin:0 0 12px;
+    #recoveryDashboard h2,
+    #todayRecovery h2 {
+      margin: 10px 0 14px;
     }
 
     #recoveryDashboard h3 {
-      font-size:15px;
-      margin:22px 0 12px;
+      font-size: 15px;
+      margin: 18px 0 12px;
     }
 
-    .rc-heading {
-      display:flex;
-      align-items:center;
-      justify-content:space-between;
-      margin:20px 0 14px;
+    #recoveryDashboard textarea {
+      width: 100%;
+      box-sizing: border-box;
+      margin-bottom: 14px;
+      resize: vertical;
     }
 
-    .rc-heading h2 {
-      font-size:25px;
-      margin:5px 0 0 !important;
+    #recoveryDashboard button.full,
+    #todayRecovery button.full {
+      margin-top: 8px;
     }
 
-    .rc-version {
-      font-size:11px;
-      color:#9ca3af;
-      border:1px solid #303844;
-      border-radius:8px;
-      padding:5px 8px;
+    .rc-eyebrow {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 1.2px;
+      color: #c084fc;
     }
 
-    .rc-hero {
-      background:linear-gradient(
-        145deg,#172c25,#1c222b
-      );
-      border-color:#28523b;
+    .rc-header,
+    .rc-today-card {
+      border-top: 3px solid #c084fc !important;
     }
 
-    .rc-label {
-      font-size:11px;
-      color:#9ca3af;
-      line-height:1.6;
+    .rc-primary {
+      background: #c084fc !important;
+      color: #21132f !important;
+      font-weight: 700;
     }
 
-    .rc-between {
-      display:flex;
-      align-items:center;
-      justify-content:space-between;
-      gap:10px;
+    .rc-mode-buttons {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 16px;
     }
 
-    .rc-center {
-      text-align:center;
+    .rc-mode-buttons button {
+      width: 100%;
+      font-size: 13px;
     }
 
-    .rc-grid {
-      display:grid;
-      grid-template-columns:
-        repeat(2,minmax(0,1fr));
-      gap:9px;
-    }
-
-    .rc-metric {
-      background:#11161d;
-      border:1px solid #29323d;
-      border-radius:12px;
-      padding:13px;
-      min-width:0;
-    }
-
-    .rc-value {
-      font-size:clamp(18px,5vw,24px);
-      font-weight:750;
-      margin:6px 0;
-      font-variant-numeric:tabular-nums;
-    }
-
-    .rc-ring {
-      width:190px;
-      height:190px;
-      position:relative;
-      margin:0 auto;
-    }
-
-    .rc-ring svg {
-      width:100%;
-      height:100%;
-    }
-
-    .rc-ring-center {
-      position:absolute;
-      inset:0;
-      display:flex;
-      flex-direction:column;
-      justify-content:center;
-      align-items:center;
+    .rc-score-card {
+      text-align: center;
     }
 
     .rc-score {
-      font-size:52px;
-      font-weight:750;
-      font-variant-numeric:tabular-nums;
+      font-size: 70px;
+      font-weight: 800;
+      line-height: 1.3;
+      margin: 12px 0 0;
+      font-variant-numeric: tabular-nums;
     }
 
-    .rc-today-score {
-      font-size:40px;
-      font-weight:750;
-      font-variant-numeric:tabular-nums;
+    .rc-score span {
+      font-size: 20px;
+      color: var(--muted, #94a3b8);
+    }
+
+    .rc-progress {
+      height: 7px;
+      background: #303844;
+      border-radius: 20px;
+      overflow: hidden;
+      margin: 14px 0;
+    }
+
+    .rc-progress > div {
+      height: 100%;
+      border-radius: 20px;
+    }
+
+    .rc-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0,1fr));
+      gap: 10px;
+      margin: 12px 0;
+    }
+
+    .rc-metric {
+      padding: 13px 10px;
+      border-radius: 11px;
+      background: rgba(148,163,184,.07);
+      min-width: 0;
+    }
+
+    .rc-metric span {
+      display: block;
+      font-size: 11px;
+      color: var(--muted, #94a3b8);
+      line-height: 1.4;
+      margin-bottom: 7px;
+    }
+
+    .rc-metric strong {
+      font-size: 20px;
+      line-height: 1.3;
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
     }
 
     .rc-rating {
-      padding:15px 0;
-      border-bottom:1px solid #303844;
+      margin: 20px 0;
     }
 
-    .rc-rating strong {
-      font-size:13px;
+    .rc-rating > label {
+      font-weight: 600;
+      font-size: 13px;
+      margin-bottom: 9px;
+      display: block;
     }
 
-    .rc-rating-value {
-      color:#4ade80;
-      font-size:13px;
-      font-weight:700;
+    .rc-rating-options {
+      display: grid;
+      grid-template-columns: repeat(5,1fr);
+      gap: 7px;
     }
 
-    .rc-rating-buttons {
-      display:grid;
-      grid-template-columns:repeat(5,1fr);
-      gap:7px;
-      margin:10px 0 6px;
+    .rc-rating-option {
+      position: relative;
+      display: block !important;
+      margin: 0 !important;
+      cursor: pointer;
     }
 
-    .rc-rating-buttons button {
-      background:#11161d;
-      border:1px solid #303844;
-      color:#cbd5e1;
-      border-radius:10px;
-      padding:12px 4px;
-      min-height:46px;
-      font-size:16px;
-      font-weight:650;
+    .rc-rating-option input {
+      position: absolute;
+      opacity: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      cursor: pointer;
     }
 
-    .rc-rating-buttons button.rc-selected {
-      background:#4ade80;
-      color:#102419;
-      border-color:#4ade80;
+    .rc-rating-option span {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      border: 1px solid #303844;
+      border-radius: 9px;
+      background: rgba(148,163,184,.06);
+      font-weight: 700;
+      font-size: 15px;
     }
 
-    .rc-details {
-      background:#11161d;
-      border:1px solid #303844;
-      border-radius:12px;
-      padding:13px;
-      margin:18px 0;
+    .rc-rating-option input:checked + span {
+      background: #c084fc;
+      border-color: #c084fc;
+      color: #21132f;
     }
 
-    .rc-details summary {
-      cursor:pointer;
-      font-size:13px;
-      font-weight:650;
+    .rc-rating-option input:focus-visible + span {
+      outline: 2px solid #ffffff;
+      outline-offset: 2px;
     }
 
-    .rc-chart {
-      width:100%;
-      height:auto;
-      display:block;
-      margin:14px 0;
+    .rc-rating-labels {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 10px;
+      color: var(--muted, #94a3b8);
+      margin-top: 7px;
     }
 
-    .rc-success {
-      color:#4ade80;
-      font-size:12px;
+    .rc-context {
+      border: 1px solid rgba(192,132,252,.25);
+      background: rgba(192,132,252,.07);
+      color: #d8b4fe;
+      border-radius: 10px;
+      padding: 12px;
+      margin: 12px 0;
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .rc-context p {
+      margin: 8px 0;
+    }
+
+    .rc-divider {
+      height: 1px;
+      background: var(--border, #303844);
+      margin: 20px 0;
+    }
+
+    .rc-saved {
+      color: #4ade80;
+      font-size: 12px;
+      font-weight: 600;
     }
 
     .rc-empty {
-      background:#11161d;
-      border:1px dashed #303844;
-      border-radius:12px;
-      padding:20px 14px;
-      text-align:center;
-      color:#9ca3af;
-      font-size:12px;
-      line-height:1.6;
-      margin:12px 0;
+      text-align: center;
+      border: 1px dashed #303844;
+      border-radius: 10px;
+      padding: 24px 14px;
+      color: var(--muted, #94a3b8);
+      font-size: 13px;
+      line-height: 1.6;
+      margin: 12px 0;
     }
 
-    .rc-insight {
-      border-left:3px solid #4ade80;
-      background:#11161d;
-      padding:14px;
-      border-radius:0 10px 10px 0;
-      margin:12px 0;
+    .rc-disclaimer {
+      color: var(--muted, #94a3b8);
+      font-size: 11px;
+      line-height: 1.6;
+      margin-top: 12px;
     }
 
-    .rc-insight strong {
-      font-size:13px;
-    }
-
-    .rc-insight p {
-      color:#cbd5e1;
-      font-size:12px;
-      line-height:1.6;
-      margin:8px 0 0;
+    .rc-history {
+      max-height: 420px;
+      overflow-y: auto;
     }
 
     .rc-history-row {
-      display:flex;
-      align-items:center;
-      justify-content:space-between;
-      gap:10px;
-      width:100%;
-      background:transparent;
-      color:inherit;
-      border:0;
-      border-bottom:1px solid #303844;
-      border-radius:0;
-      padding:13px 0;
-      text-align:left;
-      font-size:13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      width: 100%;
+      text-align: left;
+      background: transparent !important;
+      color: var(--text, #ffffff) !important;
+      border: 0;
+      border-bottom: 1px solid #303844;
+      border-radius: 0;
+      padding: 14px 3px;
+      font-size: 13px;
     }
 
-    #recoveryDashboard input,
-    #recoveryDashboard select,
-    #recoveryDashboard textarea {
-      box-sizing:border-box;
-      width:100%;
+    .rc-history-row .muted {
+      font-size: 11px;
+      margin-top: 5px;
     }
 
-    #rcSaveWeekly,
-    #rcSaveDaily {
-      margin-top:16px;
-      min-height:48px;
+    .rc-week-grid {
+      display: grid;
+      grid-template-columns: repeat(4,1fr);
+      gap: 8px;
+      margin: 16px 0;
     }
+
+    .rc-week {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 60px;
+      background: rgba(148,163,184,.07) !important;
+      border: 1px solid #303844;
+      color: var(--text, #ffffff) !important;
+      border-radius: 10px;
+      padding: 8px;
+    }
+
+    .rc-week span {
+      font-size: 11px;
+    }
+
+    .rc-week strong {
+      font-size: 19px;
+    }
+
+    .rc-week.complete {
+      color: #4ade80 !important;
+      background: rgba(74,222,128,.09) !important;
+      border-color: rgba(74,222,128,.35);
+    }
+
+    .rc-week.current {
+      border-color: #c084fc;
+    }
+
+    .rc-week:disabled {
+      opacity: .35;
+    }
+
   `;
 
   document.head.appendChild(style);
 
-  const progressPage = $("progress");
-  const todayPage = $("today");
+  /* INSTALLATION */
 
-  if (!progressPage || !todayPage) {
-    console.warn("Recovery page anchors not found.");
-    return;
-  }
+  function installRecovery() {
+    initializeRecovery();
 
-  const recoveryRoot = document.createElement("div");
+    const progressPage = $("progress");
+    const todayPage = $("today");
 
-  recoveryRoot.id = "recoveryDashboard";
+    if (!progressPage || !todayPage) return;
 
-  const advancedProgress = $("advancedProgress");
+    let dashboard = $("recoveryDashboard");
 
-  if (advancedProgress) {
-    advancedProgress.after(recoveryRoot);
-  } else {
-    progressPage.appendChild(recoveryRoot);
-  }
+    if (!dashboard) {
+      dashboard = document.createElement("div");
+      dashboard.id = "recoveryDashboard";
 
-  const todayRoot = document.createElement("div");
+      const progress = $("advancedProgress");
 
-  todayRoot.id = "todayRecovery";
+      if (progress) {
+        progress.after(dashboard);
+      } else {
+        progressPage.appendChild(dashboard);
+      }
+    }
 
-  const todayNutrition = $("todayNutritionUpgrade");
+    let todayCard = $("todayRecovery");
 
-  if (todayNutrition) {
-    todayNutrition.after(todayRoot);
-  } else {
-    todayPage.appendChild(todayRoot);
-  }
+    if (!todayCard) {
+      todayCard = document.createElement("div");
+      todayCard.id = "todayRecovery";
 
-  // Add quick access from the Progress tab.
+      const nutrition = $("todayNutritionUpgrade");
 
-  const recoveryShortcut =
-    document.createElement("button");
+      if (nutrition) {
+        nutrition.after(todayCard);
+      } else {
+        todayPage.appendChild(todayCard);
+      }
+    }
 
-  recoveryShortcut.className = "secondary full";
-  recoveryShortcut.style.margin = "10px 0";
-  recoveryShortcut.textContent =
-    "Recovery & Weekly Check-ins";
+    const shortcut = document.createElement("button");
 
-  recoveryShortcut.onclick = () => {
-    recoveryRoot.scrollIntoView({
-      behavior:"smooth",
-      block:"start"
-    });
-  };
+    shortcut.className = "full secondary";
+    shortcut.textContent = "Recovery & Weekly Assessments";
+    shortcut.style.marginBottom = "15px";
 
-  if (advancedProgress) {
-    advancedProgress.before(recoveryShortcut);
-  } else {
-    progressPage.prepend(recoveryShortcut);
-  }
+    shortcut.onclick = function () {
+      dashboard.scrollIntoView({
+        behavior: "smooth",
+        block: "start"
+      });
+    };
 
-  loadDailyDraft();
-  loadWeeklyDraft();
+    const advancedProgress = $("advancedProgress");
 
-  // Preserve the existing application render chain.
+    if (advancedProgress) {
+      advancedProgress.before(shortcut);
+    }
 
-  const previousRender = render;
+    const previousRender = render;
 
-  render = function (...args) {
-    const result = previousRender.apply(this,args);
+    render = function () {
+      previousRender.apply(this, arguments);
 
-    try {
       initializeRecovery();
-      renderRecovery();
       renderTodayRecovery();
-    } catch (error) {
-      console.error(
-        "Recovery rendering error:",
-        error
+
+      const editing = dashboard.contains(
+        document.activeElement
       );
-    }
 
-    return result;
-  };
+      if (!editing) {
+        renderRecovery();
+      }
+    };
 
-  // Refresh drafts if a backup is imported.
+    const previousNavigate = navigate;
 
-  let previousDataReference = data;
+    navigate = function (page) {
+      previousNavigate.apply(this, arguments);
 
-  const recoveryRender = render;
+      if (page === "progress") {
+        renderRecovery();
+      }
 
-  render = function (...args) {
-    if (previousDataReference !== data) {
-      previousDataReference = data;
+      if (page === "today") {
+        renderTodayRecovery();
+      }
+    };
 
-      initializeRecovery();
+    let lastDate = today();
 
-      selectedDate = today();
-      selectedWeek = trainingWeek();
+    setInterval(function () {
+      if (today() !== lastDate) {
+        const previousDate = lastDate;
+        lastDate = today();
 
-      loadDailyDraft();
-      loadWeeklyDraft();
-    }
+        if (selectedDate === previousDate) {
+          selectedDate = lastDate;
+        }
 
-    return recoveryRender.apply(this,args);
-  };
+        renderTodayRecovery();
 
-  renderRecovery();
-  renderTodayRecovery();
+        if (!dashboard.contains(document.activeElement)) {
+          renderRecovery();
+        }
+      }
+    }, 30000);
+
+    renderRecovery();
+  }
+
+  /* SHARED FUNCTIONS */
+
+  window.renderRecovery = renderRecovery;
+  window.getDailyRecovery = getDailyEntry;
+  window.getWeeklyRecovery = getWeeklyEntry;
+  window.calculateRecoveryScore = recoveryScore;
+
+  installRecovery();
 
 })();
