@@ -1,5 +1,8 @@
 
-/* Fitness Tracker — Lifetime Progress V8.2 */
+/* =====================================================
+   FITNESS TRACKER V8.3
+   Lifetime Progress & Daily Routine Analytics
+   ===================================================== */
 
 (function () {
   "use strict";
@@ -9,73 +12,66 @@
   let selectedPeriod = "all";
   let selectedExercise = "Bench Press";
   let customStart = "";
-  let customEnd = "";
+  let customEnd = today();
 
-  const COLORS = {
-    green: "#4ade80",
-    blue: "#60a5fa",
-    orange: "#fb923c",
-    purple: "#c084fc",
-    muted: "#94a3b8",
-    border: "#303844"
-  };
-
-  /* DATA HELPERS */
-
-  function records(key) {
-    return Array.isArray(data[key]) ? data[key] : [];
-  }
-
-  function numeric(value) {
-    if (value === null || value === undefined || value === "") {
-      return null;
+  const HABITS = [
+    {
+      id: "morningMobility",
+      name: "Morning Mobility",
+      color: "#fbbf24"
+    },
+    {
+      id: "nightlyStretching",
+      name: "Nightly Stretching",
+      color: "#a78bfa"
+    },
+    {
+      id: "creatine",
+      name: "Creatine",
+      color: "#4ade80"
+    },
+    {
+      id: "vitamins",
+      name: "Vitamins",
+      color: "#60a5fa"
+    },
+    {
+      id: "weight",
+      name: "Bodyweight Logging",
+      color: "#2dd4bf"
     }
+  ];
 
-    const n = Number(value);
+  /* GENERAL UTILITIES */
 
-    return Number.isFinite(n) ? n : null;
+  function esc(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
-  function sum(items, key) {
-    return items.reduce(
-      (total, item) => total + (numeric(item[key]) ?? 0),
-      0
-    );
+  function num(value) {
+    const number = Number(value);
+
+    return Number.isFinite(number)
+      ? number
+      : 0;
   }
 
-  function average(values) {
-    const valid = values.filter(
-      value => value !== null && Number.isFinite(value)
-    );
-
-    return valid.length
-      ? valid.reduce((a, b) => a + b, 0) / valid.length
-      : null;
-  }
-
-  function formatNumber(value, decimals = 0) {
-    if (value === null || !Number.isFinite(value)) return "—";
-
-    return value.toLocaleString("en-US", {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals
-    });
-  }
-
-  function signed(value, decimals = 1) {
-    if (value === null || !Number.isFinite(value)) return "—";
-
-    return (value > 0 ? "+" : "") +
-      formatNumber(value, decimals);
+  function dateNumber(date) {
+    return Date.parse(date + "T00:00:00Z");
   }
 
   function addDays(date, days) {
     return new Date(
-      Date.parse(date + "T00:00:00Z") + days * DAY_MS
+      dateNumber(date) + days * DAY_MS
     ).toISOString().slice(0, 10);
   }
 
-  function shortDate(date) {
+  function formatDate(date) {
     return new Date(date + "T12:00:00")
       .toLocaleDateString("en-US", {
         month: "short",
@@ -83,1204 +79,849 @@
       });
   }
 
-  function sortByDate(items) {
-    return [...items].sort((a, b) =>
-      String(a.date).localeCompare(String(b.date))
+  function average(values) {
+    const valid = values.filter(
+      value => Number.isFinite(value)
+    );
+
+    return valid.length
+      ? valid.reduce((a, b) => a + b, 0) /
+        valid.length
+      : null;
+  }
+
+  function sum(records, key) {
+    return records.reduce(
+      (total, record) =>
+        total + num(record[key]),
+      0
     );
   }
 
-  function uniqueDays(items) {
-    return [...new Set(
-      items.map(item => item.date).filter(Boolean)
-    )];
+  function percent(completed, total) {
+    return total
+      ? Math.round(completed / total * 100)
+      : null;
   }
 
-  function groupByDate(items) {
-    const groups = {};
-
-    items.forEach(item => {
-      if (!item.date) return;
-
-      if (!groups[item.date]) {
-        groups[item.date] = [];
-      }
-
-      groups[item.date].push(item);
-    });
-
-    return groups;
+  function percentLabel(value) {
+    return value === null
+      ? "—"
+      : `${value}%`;
   }
 
-  function safe(value) {
-    return escapeHTML(String(value ?? ""));
+  function display(value, decimals = 0, unit = "") {
+    return value === null ||
+      !Number.isFinite(value)
+        ? "—"
+        : value.toFixed(decimals) + unit;
   }
 
-  /* DATE FILTERS */
+  function duration(seconds) {
+    const minutes = Math.round(seconds / 60);
+
+    if (minutes < 60) {
+      return `${minutes} min`;
+    }
+
+    return `${Math.floor(minutes / 60)}h ` +
+      `${minutes % 60}m`;
+  }
+
+  function paceLabel(minutes, miles) {
+    if (minutes <= 0 || miles <= 0) {
+      return "—";
+    }
+
+    const seconds = Math.round(
+      minutes / miles * 60
+    );
+
+    return `${Math.floor(seconds / 60)}:` +
+      String(seconds % 60).padStart(2, "0") +
+      " /mi";
+  }
+
+  /* DATE RANGE FILTERS */
+
+  function earliestRecord() {
+    const collections = [
+      data.sets,
+      data.runs,
+      data.foods,
+      data.weights,
+      data.measurements,
+      data.mobilityLogs,
+      data.workoutSessions
+    ];
+
+    const dates = collections.flatMap(
+      collection => Array.isArray(collection)
+        ? collection.map(record => record.date)
+        : []
+    );
+
+    dates.push(
+      ...Object.keys(data.supplementLogs || {}),
+      ...Object.keys(data.water || {})
+    );
+
+    if (data.routineTrackingStart) {
+      dates.push(data.routineTrackingStart);
+    }
+
+    return dates.filter(date =>
+      /^\d{4}-\d{2}-\d{2}$/.test(date || "") &&
+      date <= today()
+    ).sort()[0] || today();
+  }
 
   function getRange() {
-    const current = today();
+    switch (selectedPeriod) {
+      case "program":
+        return {
+          type: "program",
+          label: "12-Week Program",
+          start: data.settings.startDate,
+          end: addDays(
+            data.settings.startDate,
+            83
+          )
+        };
 
-    if (selectedPeriod === "program") {
-      const start = data.settings.startDate;
+      case "30":
+        return {
+          type: "30",
+          label: "Last 30 Days",
+          start: addDays(today(), -29),
+          end: today()
+        };
 
-      return {
-        start,
-        end: addDays(start, 83),
-        label: "12-Week Training Program"
-      };
+      case "90":
+        return {
+          type: "90",
+          label: "Last 90 Days",
+          start: addDays(today(), -89),
+          end: today()
+        };
+
+      case "custom":
+        return {
+          type: "custom",
+          label: "Custom Date Range",
+          start: customStart || earliestRecord(),
+          end: customEnd || today()
+        };
+
+      default:
+        return {
+          type: "all",
+          label: "All Time",
+          start: earliestRecord(),
+          end: today()
+        };
     }
-
-    if (selectedPeriod === "30") {
-      return {
-        start: addDays(current, -29),
-        end: current,
-        label: "Last 30 Days"
-      };
-    }
-
-    if (selectedPeriod === "90") {
-      return {
-        start: addDays(current, -89),
-        end: current,
-        label: "Last 90 Days"
-      };
-    }
-
-    if (selectedPeriod === "custom") {
-      return {
-        start: customStart || "1900-01-01",
-        end: customEnd || current,
-        label: "Custom Date Range"
-      };
-    }
-
-    return {
-      start: "1900-01-01",
-      end: current,
-      label: "Lifetime Fitness Progress"
-    };
   }
 
-  function filterRecords(items, range = getRange()) {
-    return items.filter(item =>
-      item.date &&
-      item.date >= range.start &&
-      item.date <= range.end &&
-      item.date <= today()
+  function effectiveEnd(range) {
+    return range.end > today()
+      ? today()
+      : range.end;
+  }
+
+  function filterRecords(records, range = getRange()) {
+    if (!Array.isArray(records)) return [];
+
+    return records.filter(record =>
+      record.date >= range.start &&
+      record.date <= effectiveEnd(range)
     );
+  }
+
+  function dateList(start, end) {
+    const dates = [];
+
+    if (
+      !Number.isFinite(dateNumber(start)) ||
+      !Number.isFinite(dateNumber(end)) ||
+      start > end
+    ) return dates;
+
+    for (
+      let date = start;
+      date <= end;
+      date = addDays(date, 1)
+    ) {
+      dates.push(date);
+    }
+
+    return dates;
   }
 
   window.changeProgressPeriod = function (period) {
-    if (!["program", "30", "90", "all", "custom"].includes(period)) {
-      return;
-    }
+    if (![
+      "program", "30", "90", "all", "custom"
+    ].includes(period)) return;
 
     selectedPeriod = period;
+
     renderLifetimeProgress();
   };
 
   window.applyProgressDates = function () {
-    const start = $("progressCustomStart").value;
-    const end = $("progressCustomEnd").value;
+    const start = document.getElementById(
+      "progressStartDate"
+    )?.value;
 
-    if (!start || !end || start > end) {
-      return notify("Choose a valid date range.");
+    const end = document.getElementById(
+      "progressEndDate"
+    )?.value;
+
+    if (
+      !start ||
+      !end ||
+      start > end ||
+      end > today()
+    ) {
+      notify("Choose a valid date range.");
+      return;
     }
 
     customStart = start;
     customEnd = end;
+    selectedPeriod = "custom";
 
     renderLifetimeProgress();
   };
 
   window.changeProgressExercise = function (exercise) {
     selectedExercise = exercise;
+
     renderLifetimeProgress();
   };
 
-  /* STRENGTH CALCULATIONS */
+  /* DAILY ROUTINE TRACKING */
 
-  function isWeightedSet(set) {
-    return (
-      Number(set.weight) > 0 &&
-      Number(set.reps) > 0 &&
-      (!set.unit || set.unit === "reps")
+  function weightCompleted(date) {
+    return (data.weights || []).some(record =>
+      record.date === date &&
+      num(
+        record.weight ??
+        record.value ??
+        record.lbs
+      ) > 0
     );
   }
 
-  function estimatedMax(set) {
-    if (!isWeightedSet(set)) return null;
-
-    const weight = Number(set.weight);
-    const reps = Number(set.reps);
-
-    if (reps > 12) return null;
-    if (reps === 1) return weight;
-
-    return weight * (1 + reps / 30);
-  }
-
-  function trainingVolume(sets) {
-    return sets
-      .filter(isWeightedSet)
-      .reduce(
-        (total, set) =>
-          total + Number(set.weight) * Number(set.reps),
-        0
-      );
-  }
-
-  function exerciseHistory(sets, exercise) {
-    return sortByDate(
-      sets.filter(set => set.exercise === exercise)
-    );
-  }
-
-  function strengthTrend(sets, exercise) {
-    const groups = groupByDate(
-      exerciseHistory(sets, exercise)
-    );
-
-    return Object.keys(groups).sort().map(date => {
-      const estimates = groups[date]
-        .map(estimatedMax)
-        .filter(value => value !== null);
-
-      return {
-        date,
-        value: estimates.length
-          ? Math.max(...estimates)
-          : null
-      };
-    }).filter(item => item.value !== null);
-  }
-
-  function bodyweightTrend(sets, exercise) {
-    const groups = groupByDate(
-      exerciseHistory(sets, exercise)
-    );
-
-    return Object.keys(groups).sort().map(date => ({
-      date,
-      value: Math.max(
-        ...groups[date].map(set => Number(set.reps) || 0)
-      )
-    }));
-  }
-
-  function personalRecord(exercise) {
-    const history = exerciseHistory(
-      records("sets"),
-      exercise
-    );
-
-    if (!history.length) return null;
-
-    const weighted = history.filter(isWeightedSet);
-
-    if (!weighted.length) {
-      const best = [...history].sort(
-        (a, b) => Number(b.reps) - Number(a.reps)
-      )[0];
-
-      return {
-        exercise,
-        bodyweight: true,
-        reps: Number(best.reps),
-        unit: best.unit || "reps",
-        date: best.date
-      };
+  function habitCompleted(id, date) {
+    if (id === "weight") {
+      return weightCompleted(date);
     }
 
-    const heaviest = [...weighted].sort(
-      (a, b) =>
-        Number(b.weight) - Number(a.weight) ||
-        Number(b.reps) - Number(a.reps)
-    )[0];
+    if (
+      id === "creatine" ||
+      id === "vitamins"
+    ) {
+      return typeof window.isSupplementCompleted
+        === "function"
+          ? window.isSupplementCompleted(id, date)
+          : (
+              data.supplementLogs?.[date] || []
+            ).includes(id);
+    }
 
-    const estimates = weighted
-      .map(estimatedMax)
-      .filter(value => value !== null);
+    const type = id === "morningMobility"
+      ? "morning"
+      : "evening";
+
+    if (
+      typeof window.mobilityRoutineCompleted
+      === "function"
+    ) {
+      return window.mobilityRoutineCompleted(
+        type,
+        date
+      );
+    }
+
+    return (data.mobilityLogs || []).some(
+      log =>
+        log.date === date &&
+        log.type === type &&
+        log.completed === true
+    );
+  }
+
+  function trackingStartFor(id) {
+    if (
+      id === "creatine" ||
+      id === "vitamins"
+    ) {
+      return data.supplementTrackingStart ||
+        data.routineTrackingStart ||
+        today();
+    }
+
+    return data.routineTrackingStart || today();
+  }
+
+  function calculateStreaks(dates, end) {
+    const unique = [...new Set(dates)].sort();
+
+    const completed = new Set(unique);
+
+    let longest = 0;
+    let current = 0;
+    let running = 0;
+    let previous = null;
+
+    unique.forEach(date => {
+      running =
+        previous &&
+        addDays(previous, 1) === date
+          ? running + 1
+          : 1;
+
+      longest = Math.max(longest, running);
+
+      previous = date;
+    });
+
+    /*
+      Today does not break an existing streak
+      until the day is over.
+    */
+
+    let cursor = completed.has(end)
+      ? end
+      : end === today()
+        ? addDays(end, -1)
+        : end;
+
+    while (completed.has(cursor)) {
+      current++;
+      cursor = addDays(cursor, -1);
+    }
 
     return {
-      exercise,
-      bodyweight: false,
-      weight: Number(heaviest.weight),
-      reps: Number(heaviest.reps),
-      estimatedMax: estimates.length
-        ? Math.max(...estimates)
-        : null,
-      date: heaviest.date
+      current,
+      longest
     };
   }
 
-  /* BODYWEIGHT */
+  function habitStats(id, range = getRange()) {
+    const trackingStart = trackingStartFor(id);
 
-  function bodyweightValue(item) {
-    return numeric(
-      item.weight ?? item.value ?? item.lbs
+    const start = range.start > trackingStart
+      ? range.start
+      : trackingStart;
+
+    const end = effectiveEnd(range);
+
+    const dates = dateList(start, end);
+
+    const completedDates = dates.filter(
+      date => habitCompleted(id, date)
     );
+
+    const streaks = calculateStreaks(
+      completedDates,
+      end
+    );
+
+    /*
+      Include today in adherence only if the
+      habit has already been completed today.
+    */
+
+    const eligibleDates = dates.filter(date =>
+      date < today() ||
+      habitCompleted(id, date)
+    );
+
+    const eligibleCompleted =
+      eligibleDates.filter(
+        date => habitCompleted(id, date)
+      ).length;
+
+    return {
+      id,
+      completedDays: completedDates.length,
+      eligibleDays: eligibleDates.length,
+      adherence: percent(
+        eligibleCompleted,
+        eligibleDates.length
+      ),
+      currentStreak: streaks.current,
+      longestStreak: streaks.longest,
+      completedDates
+    };
   }
 
-  function weightTrend(items) {
-    const groups = groupByDate(items);
+  function routineStats(range = getRange()) {
+    const trackingStart =
+      data.routineTrackingStart || today();
 
-    return Object.keys(groups).sort().map(date => ({
-      date,
-      value: average(
-        groups[date].map(bodyweightValue)
-      )
-    })).filter(item => item.value !== null);
+    const start = range.start > trackingStart
+      ? range.start
+      : trackingStart;
+
+    const end = effectiveEnd(range);
+
+    const dates = dateList(start, end);
+
+    let completedTasks = 0;
+    let eligibleTasks = 0;
+
+    const perfectDays = [];
+
+    dates.forEach(date => {
+      let stats;
+
+      if (
+        typeof window.getDailyRoutineStats
+        === "function"
+      ) {
+        stats = window.getDailyRoutineStats(date);
+      } else {
+        const completed = HABITS.filter(
+          habit => habitCompleted(habit.id, date)
+        ).length;
+
+        stats = {
+          total: HABITS.length,
+          completed,
+          allComplete:
+            completed === HABITS.length
+        };
+      }
+
+      if (stats.allComplete) {
+        perfectDays.push(date);
+      }
+
+      /*
+        Do not count today's unfinished tasks
+        against historical routine adherence.
+      */
+
+      if (
+        date < today() ||
+        stats.allComplete
+      ) {
+        completedTasks += stats.completed;
+        eligibleTasks += stats.total;
+      }
+    });
+
+    const streaks = calculateStreaks(
+      perfectDays,
+      end
+    );
+
+    return {
+      completedTasks,
+      eligibleTasks,
+      adherence: percent(
+        completedTasks,
+        eligibleTasks
+      ),
+      perfectDays: perfectDays.length,
+      currentStreak: streaks.current,
+      longestStreak: streaks.longest,
+      habits: HABITS.map(habit => ({
+        ...habit,
+        ...habitStats(habit.id, range)
+      }))
+    };
   }
 
-  function rollingWeightAverage(points) {
+  /* MOBILITY AND STRETCHING */
+
+  function mobilityStats(range = getRange()) {
+    const logs = filterRecords(
+      data.mobilityLogs,
+      range
+    );
+
+    function summarize(type) {
+      const sessions = logs.filter(
+        log => log.type === type
+      );
+
+      const completed = sessions.filter(
+        log => log.completed === true
+      );
+
+      return {
+        sessions: sessions.length,
+        completed: completed.length,
+        partial: sessions.length - completed.length,
+        seconds: sum(sessions, "actualSeconds"),
+        completedDays: new Set(
+          completed.map(log => log.date)
+        ).size
+      };
+    }
+
+    return {
+      morning: summarize("morning"),
+      evening: summarize("evening"),
+      totalSeconds: sum(logs, "actualSeconds"),
+      totalSessions: logs.length
+    };
+  }
+
+  /* STRENGTH TRAINING */
+
+  function estimatedMax(set) {
+    const weight = num(set.weight);
+    const reps = num(set.reps);
+
+    if (
+      weight <= 0 ||
+      reps < 1 ||
+      reps > 12 ||
+      set.unit === "sec"
+    ) return null;
+
+    return reps === 1
+      ? weight
+      : weight * (1 + reps / 30);
+  }
+
+  function trainingVolume(sets) {
+    return sets.reduce((total, set) => {
+      if (set.unit === "sec") return total;
+
+      return total +
+        num(set.weight) * num(set.reps);
+    }, 0);
+  }
+
+  function exerciseNames() {
+    const names = new Set([
+      "Bench Press",
+      "Squat",
+      "Deadlift"
+    ]);
+
+    (data.sets || []).forEach(set => {
+      if (set.exercise) {
+        names.add(set.exercise);
+      }
+    });
+
+    return [...names].sort();
+  }
+
+  function personalRecords() {
+    return exerciseNames().map(exercise => {
+      const sets = (data.sets || []).filter(
+        set =>
+          set.exercise === exercise &&
+          set.date <= today()
+      );
+
+      const weighted = sets.filter(
+        set =>
+          num(set.weight) > 0 &&
+          num(set.reps) > 0 &&
+          set.unit !== "sec"
+      );
+
+      const heaviest = weighted.reduce(
+        (best, set) =>
+          !best ||
+          num(set.weight) > num(best.weight)
+            ? set
+            : best,
+        null
+      );
+
+      const estimates = weighted
+        .map(set => ({
+          set,
+          max: estimatedMax(set)
+        }))
+        .filter(item => item.max !== null)
+        .sort((a, b) => b.max - a.max);
+
+      const bodyweight = sets.filter(
+        set => num(set.weight) === 0
+      );
+
+      const bestReps = Math.max(
+        0,
+        ...bodyweight
+          .filter(set => set.unit !== "sec")
+          .map(set => num(set.reps))
+      );
+
+      const bestHold = Math.max(
+        0,
+        ...bodyweight
+          .filter(set => set.unit === "sec")
+          .map(set => num(set.reps))
+      );
+
+      return {
+        exercise,
+        heaviest,
+        estimatedMax: estimates[0]?.max ?? null,
+        bestReps,
+        bestHold,
+        sets: sets.length
+      };
+    }).filter(record => record.sets > 0);
+  }
+
+  function strengthStats(range = getRange()) {
+    const sets = filterRecords(
+      data.sets,
+      range
+    );
+
+    const sessions = filterRecords(
+      data.workoutSessions,
+      range
+    );
+
+    const trainingDays = new Set(
+      sets.map(set => set.date)
+    );
+
+    sessions.forEach(session => {
+      trainingDays.add(session.date);
+    });
+
+    return {
+      sets: sets.length,
+      trainingDays: trainingDays.size,
+      volume: trainingVolume(sets),
+      independentSessions: sessions.length,
+      independentSeconds: sum(
+        sessions,
+        "durationSeconds"
+      ),
+      exercises: new Set(
+        sets.map(set => set.exercise)
+      ).size
+    };
+  }
+
+  function exerciseHistory(exercise, range) {
+    const sets = filterRecords(
+      data.sets,
+      range
+    ).filter(set =>
+      set.exercise === exercise
+    );
+
+    const days = {};
+
+    sets.forEach(set => {
+      if (!days[set.date]) {
+        days[set.date] = [];
+      }
+
+      days[set.date].push(set);
+    });
+
+    return Object.entries(days)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, records]) => {
+        const estimates = records
+          .map(estimatedMax)
+          .filter(value => value !== null);
+
+        return {
+          date,
+          sets: records.length,
+          weight: Math.max(
+            0,
+            ...records.map(set => num(set.weight))
+          ),
+          estimatedMax: estimates.length
+            ? Math.max(...estimates)
+            : null,
+          reps: Math.max(
+            0,
+            ...records
+              .filter(set => set.unit !== "sec")
+              .map(set => num(set.reps))
+          ),
+          hold: Math.max(
+            0,
+            ...records
+              .filter(set => set.unit === "sec")
+              .map(set => num(set.reps))
+          ),
+          volume: trainingVolume(records)
+        };
+      });
+  }
+
+  /* RUNNING ANALYTICS */
+
+  function runningStats(range = getRange()) {
+    const runs = filterRecords(
+      data.runs,
+      range
+    );
+
+    const valid = runs.filter(run =>
+      num(run.miles) > 0 &&
+      num(run.minutes) > 0
+    );
+
+    const miles = sum(valid, "miles");
+    const minutes = sum(valid, "minutes");
+
+    const fastest = valid.reduce(
+      (best, run) =>
+        !best ||
+        num(run.minutes) / num(run.miles) <
+        num(best.minutes) / num(best.miles)
+          ? run
+          : best,
+      null
+    );
+
+    const longest = valid.reduce(
+      (best, run) =>
+        !best ||
+        num(run.miles) > num(best.miles)
+          ? run
+          : best,
+      null
+    );
+
+    const heartRates = runs
+      .filter(run => num(run.heartRate) > 0)
+      .map(run => num(run.heartRate));
+
+    return {
+      sessions: runs.length,
+      miles,
+      minutes,
+      averagePace: paceLabel(minutes, miles),
+      fastestPace: fastest
+        ? paceLabel(
+            num(fastest.minutes),
+            num(fastest.miles)
+          )
+        : "—",
+      longestRun: longest
+        ? num(longest.miles)
+        : 0,
+      averageHeartRate: average(heartRates),
+      runs
+    };
+  }
+
+  function dailyRunning(range) {
+    const days = {};
+
+    filterRecords(data.runs, range)
+      .forEach(run => {
+        if (!days[run.date]) {
+          days[run.date] = {
+            date: run.date,
+            miles: 0,
+            minutes: 0
+          };
+        }
+
+        days[run.date].miles += num(run.miles);
+        days[run.date].minutes += num(run.minutes);
+      });
+
+    return Object.values(days)
+      .sort((a, b) =>
+        a.date.localeCompare(b.date)
+      );
+  }
+
+  /* BODYWEIGHT AND MEASUREMENTS */
+
+  function weightHistory(range = getRange()) {
+    const days = {};
+
+    filterRecords(data.weights, range)
+      .forEach(record => {
+        const weight = num(
+          record.weight ??
+          record.value ??
+          record.lbs
+        );
+
+        if (weight <= 0) return;
+
+        if (!days[record.date]) {
+          days[record.date] = [];
+        }
+
+        days[record.date].push(weight);
+      });
+
+    const points = Object.entries(days)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, values]) => ({
+        date,
+        value: average(values)
+      }));
+
     return points.map(point => {
       const start = addDays(point.date, -6);
 
-      const values = points
-        .filter(item =>
-          item.date >= start &&
-          item.date <= point.date
-        )
-        .map(item => item.value);
+      const recent = points.filter(
+        record =>
+          record.date >= start &&
+          record.date <= point.date
+      );
 
       return {
-        date: point.date,
-        value: average(values)
+        ...point,
+        rollingAverage: average(
+          recent.map(record => record.value)
+        )
       };
     });
   }
 
-  /* RUNNING */
+  function weightStats(range = getRange()) {
+    const history = weightHistory(range);
 
-  function runPace(run) {
-    const minutes = numeric(run.minutes);
-    const miles = numeric(run.miles);
+    const first = history[0]?.value ?? null;
 
-    return minutes !== null &&
-      miles !== null &&
-      minutes > 0 &&
-      miles > 0
-        ? minutes / miles
-        : null;
-  }
-
-  function formatPace(value) {
-    if (value === null || !Number.isFinite(value)) {
-      return "—";
-    }
-
-    const seconds = Math.round(value * 60);
-
-    return Math.floor(seconds / 60) + ":" +
-      String(seconds % 60).padStart(2, "0") + "/mi";
-  }
-
-  function runningSummary(runs) {
-    const valid = runs.filter(run => runPace(run) !== null);
-
-    const totalMiles = sum(valid, "miles");
-    const totalMinutes = sum(valid, "minutes");
-
-    const longest = valid.length
-      ? [...valid].sort(
-          (a, b) => Number(b.miles) - Number(a.miles)
-        )[0]
-      : null;
-
-    const fastest = valid.length
-      ? [...valid].sort(
-          (a, b) => runPace(a) - runPace(b)
-        )[0]
-      : null;
+    const latest =
+      history[history.length - 1]?.value ?? null;
 
     return {
-      totalMiles,
-      totalMinutes,
-      averagePace: totalMiles
-        ? totalMinutes / totalMiles
-        : null,
-      longest,
-      fastest
+      history,
+      first,
+      latest,
+      average: average(
+        history.map(record => record.value)
+      ),
+      change:
+        history.length > 1
+          ? latest - first
+          : null,
+      rollingAverage:
+        history[history.length - 1]
+          ?.rollingAverage ?? null
     };
   }
 
-  function dailyRunningDistance(runs) {
-    const groups = groupByDate(runs);
-
-    return Object.keys(groups).sort().map(date => ({
-      date,
-      value: sum(groups[date], "miles")
-    }));
-  }
-
-  function dailyRunningPace(runs) {
-    const groups = groupByDate(runs);
-
-    return Object.keys(groups).sort().map(date => ({
-      date,
-      value: runningSummary(groups[date]).averagePace
-    })).filter(item => item.value !== null);
-  }
-
-  /* NUTRITION */
-
-  function dailyNutrition(foods) {
-    const groups = groupByDate(foods);
-
-    return Object.keys(groups).sort().map(date => ({
-      date,
-      calories: sum(groups[date], "calories"),
-      protein: sum(groups[date], "protein"),
-      carbs: sum(groups[date], "carbs"),
-      fat: sum(groups[date], "fat")
-    }));
-  }
-
-  function nutritionSummary(foods) {
-    // Exclude today because today's food log may be incomplete.
-    const days = dailyNutrition(foods)
-      .filter(day => day.date < today());
-
-    const targets = data.settings;
-
-    return {
-      days: days.length,
-      calories: average(days.map(day => day.calories)),
-      protein: average(days.map(day => day.protein)),
-      carbs: average(days.map(day => day.carbs)),
-      fat: average(days.map(day => day.fat)),
-      calorieAdherence: days.length && Number(targets.calories) > 0
-        ? days.filter(day =>
-            Math.abs(day.calories - Number(targets.calories)) <=
-            Number(targets.calories) * 0.10
-          ).length / days.length * 100
-        : null,
-      proteinAdherence: days.length && Number(targets.protein) > 0
-        ? days.filter(day =>
-            day.protein >= Number(targets.protein)
-          ).length / days.length * 100
-        : null
-    };
-  }
-
-  /* CHART ENGINE */
-
-  function lineChart(points, options = {}) {
-    const valid = points.filter(point =>
-      Number.isFinite(point.value)
+  function measurementStats(range = getRange()) {
+    const records = filterRecords(
+      data.measurements,
+      range
+    ).sort((a, b) =>
+      a.date.localeCompare(b.date)
     );
-
-    if (!valid.length) {
-      return `
-        <div class="lp-empty">
-          No data recorded for this period.
-        </div>
-      `;
-    }
-
-    const width = 340;
-    const height = 170;
-
-    const padding = {
-      top: 18,
-      right: 12,
-      bottom: 28,
-      left: 43
-    };
-
-    const plotWidth = width - padding.left - padding.right;
-    const plotHeight = height - padding.top - padding.bottom;
-
-    const values = valid.map(point => point.value);
-
-    let min = Math.min(...values);
-    let max = Math.max(...values);
-
-    if (min === max) {
-      min -= Math.max(1, Math.abs(min) * 0.05);
-      max += Math.max(1, Math.abs(max) * 0.05);
-    } else {
-      const margin = (max - min) * 0.12;
-      min -= margin;
-      max += margin;
-    }
-
-    if (options.nonnegative !== false) {
-      min = Math.max(0, min);
-    }
-
-    const firstDate = Date.parse(valid[0].date);
-    const lastDate = Date.parse(valid[valid.length - 1].date);
-    const dateSpan = lastDate - firstDate;
-
-    const x = index => dateSpan
-      ? padding.left +
-        (Date.parse(valid[index].date) - firstDate) /
-        dateSpan * plotWidth
-      : padding.left + plotWidth / 2;
-
-    const y = value =>
-      padding.top + plotHeight -
-      (value - min) / (max - min) * plotHeight;
-
-    const color = options.color || COLORS.green;
-
-    const path = valid.map((point, i) =>
-      `${i === 0 ? "M" : "L"}${x(i)},${y(point.value)}`
-    ).join(" ");
-
-    const grid = Array.from({length: 5}, (_, i) => {
-      const value = min + (max - min) * i / 4;
-      const position = y(value);
-
-      return `
-        <line
-          x1="${padding.left}"
-          y1="${position}"
-          x2="${width - padding.right}"
-          y2="${position}"
-          stroke="${COLORS.border}"
-          stroke-dasharray="3 4"/>
-
-        <text
-          x="${padding.left - 7}"
-          y="${position + 4}"
-          text-anchor="end"
-          fill="${COLORS.muted}"
-          font-size="10">
-          ${safe(
-            options.format
-              ? options.format(value)
-              : formatNumber(value, options.decimals ?? 0)
-          )}
-        </text>
-      `;
-    }).join("");
-
-    const labels = [
-      0,
-      Math.floor((valid.length - 1) / 2),
-      valid.length - 1
-    ].filter((value, index, array) =>
-      array.indexOf(value) === index
-    );
-
-    return `
-      <svg
-        viewBox="0 0 ${width} ${height}"
-        class="lp-chart"
-        role="img"
-        aria-label="${safe(options.label || "Progress chart")}">
-
-        ${grid}
-
-        ${valid.length > 1 ? `
-          <path d="${path}"
-            fill="none"
-            stroke="${color}"
-            stroke-width="2.5"
-            stroke-linejoin="round"
-            stroke-linecap="round"/>
-        ` : ""}
-
-        ${valid.map((point, i) => `
-          <circle
-            cx="${x(i)}"
-            cy="${y(point.value)}"
-            r="${valid.length > 60 ? 1.5 : 3}"
-            fill="${color}">
-            <title>
-              ${safe(shortDate(point.date))}:
-              ${safe(formatNumber(point.value, 2))}
-            </title>
-          </circle>
-        `).join("")}
-
-        ${labels.map(i => `
-          <text
-            x="${x(i)}"
-            y="${height - 7}"
-            text-anchor="${
-              labels.length === 1
-                ? "middle"
-                : i === 0
-                  ? "start"
-                  : i === valid.length - 1
-                    ? "end"
-                    : "middle"
-            }"
-            fill="${COLORS.muted}"
-            font-size="10">
-            ${shortDate(valid[i].date)}
-          </text>
-        `).join("")}
-
-      </svg>
-    `;
-  }
-
-  /* UI COMPONENTS */
-
-  function metric(label, value, color = "") {
-    return `
-      <div class="lp-metric">
-        <span>${safe(label)}</span>
-        <strong style="${color ? `color:${color}` : ""}">
-          ${safe(value)}
-        </strong>
-      </div>
-    `;
-  }
-
-  function empty(message) {
-    return `<div class="lp-empty">${safe(message)}</div>`;
-  }
-
-  /* DATE FILTER CARD */
-
-  function filterCard(range) {
-    const options = [
-      ["program", "Program"],
-      ["30", "30 Days"],
-      ["90", "90 Days"],
-      ["all", "All Time"],
-      ["custom", "Custom"]
-    ];
-
-    return `
-      <div class="card lp-filter-card">
-
-        <div class="lp-eyebrow">
-          LIFETIME FITNESS TRACKER
-        </div>
-
-        <h2>Your Progress</h2>
-
-        <div class="lp-filter-buttons">
-
-          ${options.map(([key, label]) => `
-            <button
-              class="${selectedPeriod === key
-                ? "lp-filter-active"
-                : "secondary"}"
-              onclick="changeProgressPeriod('${key}')">
-              ${label}
-            </button>
-          `).join("")}
-
-        </div>
-
-        ${selectedPeriod === "custom" ? `
-          <div class="grid">
-
-            <div>
-              <label>Start date</label>
-              <input type="date"
-                id="progressCustomStart"
-                value="${safe(customStart ||
-                  data.settings.startDate)}">
-            </div>
-
-            <div>
-              <label>End date</label>
-              <input type="date"
-                id="progressCustomEnd"
-                value="${safe(customEnd || today())}">
-            </div>
-
-          </div>
-
-          <button class="full secondary"
-            onclick="applyProgressDates()">
-            Apply Date Range
-          </button>
-        ` : ""}
-
-        <div class="lp-period-label">
-
-          <strong>${safe(range.label)}</strong>
-
-          <div class="muted">
-            ${selectedPeriod === "all"
-              ? "All recorded fitness activity"
-              : shortDate(range.start) +
-                " – " + shortDate(range.end) +
-                ", " + range.end.slice(0, 4)}
-          </div>
-
-        </div>
-
-      </div>
-    `;
-  }
-
-  /* OVERVIEW */
-
-  function overviewCard(sets, runs, weights, foods) {
-    const weightPoints = weightTrend(weights);
-    const nutrition = nutritionSummary(foods);
-
-    const weightChange = weightPoints.length >= 2
-      ? weightPoints[weightPoints.length - 1].value -
-        weightPoints[0].value
-      : null;
-
-    const workoutDays = new Set([
-      ...uniqueDays(sets),
-      ...uniqueDays(runs)
-    ]).size;
-
-    return `
-      <div class="card">
-
-        <h2>Activity Overview</h2>
-
-        <div class="lp-metrics">
-
-          ${metric("Active training days", workoutDays, COLORS.green)}
-
-          ${metric("Strength sets", sets.length)}
-
-          ${metric("Running sessions", runs.length, COLORS.blue)}
-
-          ${metric(
-            "Miles logged",
-            formatNumber(sum(runs, "miles"), 1),
-            COLORS.blue
-          )}
-
-          ${metric(
-            "Logged lifting volume",
-            formatNumber(trainingVolume(sets)) + " lb"
-          )}
-
-          ${metric(
-            "Weight change",
-            weightChange === null
-              ? "—"
-              : signed(weightChange) + " lb"
-          )}
-
-          ${metric(
-            "Average calories",
-            formatNumber(nutrition.calories)
-          )}
-
-          ${metric(
-            "Nutrition days logged",
-            nutrition.days
-          )}
-
-        </div>
-
-        <p class="muted lp-note">
-          Lifting volume uses recorded weight × reps.
-          Dumbbell weights are counted as logged, not doubled.
-          Bodyweight movements are excluded from lifting volume.
-        </p>
-
-      </div>
-    `;
-  }
-
-  /* WEIGHT CARD */
-
-  function bodyweightCard(weights) {
-    const points = weightTrend(weights);
-    const rolling = rollingWeightAverage(points);
-
-    const first = points[0]?.value ?? null;
-    const latest = points[points.length - 1]?.value ?? null;
-
-    const change = first !== null &&
-      latest !== null &&
-      points.length >= 2
-        ? latest - first
-        : null;
-
-    return `
-      <div class="card">
-
-        <h2>Bodyweight Progress</h2>
-
-        <div class="lp-metrics">
-
-          ${metric(
-            "Starting weight",
-            first === null ? "—" : formatNumber(first, 1) + " lb"
-          )}
-
-          ${metric(
-            "Latest weight",
-            latest === null ? "—" : formatNumber(latest, 1) + " lb"
-          )}
-
-          ${metric(
-            "Change",
-            change === null ? "—" : signed(change) + " lb"
-          )}
-
-          ${metric(
-            "Latest 7-day average",
-            rolling.length
-              ? formatNumber(rolling[rolling.length - 1].value, 1) + " lb"
-              : "—"
-          )}
-
-        </div>
-
-        <h3>Daily Bodyweight</h3>
-
-        ${lineChart(points, {
-          color: COLORS.green,
-          decimals: 1,
-          label: "Daily bodyweight"
-        })}
-
-        <h3>7-Day Rolling Average</h3>
-
-        ${lineChart(rolling, {
-          color: COLORS.purple,
-          decimals: 1,
-          label: "Rolling bodyweight average"
-        })}
-
-        <p class="muted lp-note">
-          Rolling averages use available weigh-ins within each
-          seven-day window. Missing days are not estimated.
-        </p>
-
-      </div>
-    `;
-  }
-
-  /* LIFETIME PERSONAL RECORDS */
-
-  function personalRecordsCard() {
-    const exercises = [...new Set(
-      records("sets").map(set => set.exercise).filter(Boolean)
-    )].sort();
-
-    const preferred = [
-      "Bench Press",
-      "Squat",
-      "Deadlift"
-    ];
-
-    const ordered = [
-      ...preferred,
-      ...exercises.filter(name => !preferred.includes(name))
-    ];
-
-    return `
-      <div class="card">
-
-        <div class="lp-eyebrow">
-          ALL TIME · INDEPENDENT OF DATE FILTER
-        </div>
-
-        <h2>Lifetime Personal Records</h2>
-
-        ${ordered.map(exercise => {
-          const record = personalRecord(exercise);
-
-          return `
-            <div class="lp-record-row">
-
-              <div>
-
-                <strong>${safe(exercise)}</strong>
-
-                <div class="muted">
-
-                  ${!record
-                    ? "No sets recorded"
-                    : record.bodyweight
-                      ? shortDate(record.date)
-                      : record.estimatedMax === null
-                        ? shortDate(record.date)
-                        : "Est. 1RM: " +
-                          formatNumber(record.estimatedMax, 1) +
-                          " lb"}
-
-                </div>
-
-              </div>
-
-              <div class="lp-record-value">
-
-                ${!record
-                  ? "—"
-                  : record.bodyweight
-                    ? record.reps + " " + safe(record.unit)
-                    : formatNumber(record.weight, 1) +
-                      " lb × " + record.reps}
-
-              </div>
-
-            </div>
-          `;
-        }).join("")}
-
-        <p class="muted lp-note">
-          Estimated one-rep maximums use the Epley formula
-          for weighted sets of 1–12 reps. These are estimates,
-          not tested maximums.
-        </p>
-
-      </div>
-    `;
-  }
-
-  /* EXERCISE PROGRESSION */
-
-  function strengthCard(sets) {
-    const exercises = [...new Set([
-      "Bench Press",
-      "Squat",
-      "Deadlift",
-      ...records("sets")
-        .map(set => set.exercise)
-        .filter(Boolean)
-    ])].sort();
-
-    const history = exerciseHistory(sets, selectedExercise);
-    const weighted = history.some(isWeightedSet);
-
-    const trend = weighted
-      ? strengthTrend(sets, selectedExercise)
-      : bodyweightTrend(sets, selectedExercise);
-
-    const first = trend[0]?.value ?? null;
-    const latest = trend[trend.length - 1]?.value ?? null;
-
-    const improvement = first !== null &&
-      latest !== null &&
-      first > 0 &&
-      trend.length >= 2
-        ? (latest - first) / first * 100
-        : null;
-
-    const unit = weighted
-      ? "lb"
-      : history[0]?.unit || "reps";
-
-    return `
-      <div class="card">
-
-        <h2>Strength Progression</h2>
-
-        <label>Select exercise</label>
-
-        <select id="lpExerciseSelector"
-          onchange="changeProgressExercise(this.value)">
-
-          ${exercises.map(name => `
-            <option value="${safe(name)}"
-              ${name === selectedExercise ? "selected" : ""}>
-              ${safe(name)}
-            </option>
-          `).join("")}
-
-        </select>
-
-        <div class="lp-metrics">
-
-          ${metric(
-            "Starting performance",
-            first === null
-              ? "—"
-              : formatNumber(first, 1) + " " + unit
-          )}
-
-          ${metric(
-            "Latest performance",
-            latest === null
-              ? "—"
-              : formatNumber(latest, 1) + " " + unit
-          )}
-
-          ${metric(
-            "Improvement",
-            improvement === null
-              ? "—"
-              : signed(improvement) + "%",
-            COLORS.green
-          )}
-
-          ${metric(
-            "Sets logged",
-            history.length
-          )}
-
-        </div>
-
-        <h3>
-          ${weighted
-            ? "Estimated One-Rep Max"
-            : "Best Daily Reps / Hold Duration"}
-        </h3>
-
-        ${lineChart(trend, {
-          color: COLORS.green,
-          decimals: 1,
-          label: selectedExercise + " progression"
-        })}
-
-        <h3>Recent Sets</h3>
-
-        ${history.length
-          ? history.slice(-8).reverse().map(set => `
-            <div class="lp-record-row">
-
-              <span>${shortDate(set.date)}</span>
-
-              <strong>
-                ${Number(set.weight) > 0
-                  ? formatNumber(Number(set.weight), 1) + " lb"
-                  : "Bodyweight"}
-                × ${safe(set.reps)}
-                ${safe(set.unit || "reps")}
-              </strong>
-
-            </div>
-          `).join("")
-          : empty("No sets logged for this exercise.")}
-
-      </div>
-    `;
-  }
-
-  /* RUNNING PROGRESS */
-
-  function runningCard(runs) {
-    const summary = runningSummary(runs);
-    const lifetime = runningSummary(records("runs"));
-
-    return `
-      <div class="card lp-running-card">
-
-        <div class="lp-eyebrow lp-blue">
-          ENDURANCE & ATHLETIC PERFORMANCE
-        </div>
-
-        <h2>Running Progress</h2>
-
-        <div class="lp-metrics">
-
-          ${metric(
-            "Total distance",
-            formatNumber(summary.totalMiles, 1) + " mi",
-            COLORS.blue
-          )}
-
-          ${metric(
-            "Total time",
-            formatNumber(summary.totalMinutes / 60, 1) + " hr"
-          )}
-
-          ${metric(
-            "Average pace",
-            formatPace(summary.averagePace),
-            COLORS.blue
-          )}
-
-          ${metric(
-            "Longest run",
-            summary.longest
-              ? formatNumber(Number(summary.longest.miles), 2) + " mi"
-              : "—"
-          )}
-
-        </div>
-
-        <h3>Daily Running Distance</h3>
-
-        ${lineChart(dailyRunningDistance(runs), {
-          color: COLORS.blue,
-          decimals: 1,
-          label: "Daily running distance"
-        })}
-
-        <h3>Running Pace</h3>
-
-        ${lineChart(dailyRunningPace(runs), {
-          color: COLORS.orange,
-          format: value => formatPace(value).replace("/mi", ""),
-          label: "Average daily running pace"
-        })}
-
-        <p class="muted lp-note">
-          Lower pace values indicate faster running.
-          Warm-ups and cooldowns are included when logged
-          as part of a run.
-        </p>
-
-        <div class="lp-divider"></div>
-
-        <h3>Lifetime Running Records</h3>
-
-        <div class="lp-metrics">
-
-          ${metric(
-            "Lifetime miles",
-            formatNumber(lifetime.totalMiles, 1) + " mi"
-          )}
-
-          ${metric(
-            "Longest run",
-            lifetime.longest
-              ? formatNumber(Number(lifetime.longest.miles), 2) + " mi"
-              : "—"
-          )}
-
-          ${metric(
-            "Fastest session pace",
-            lifetime.fastest
-              ? formatPace(runPace(lifetime.fastest))
-              : "—"
-          )}
-
-          ${metric(
-            "Lifetime sessions",
-            records("runs").length
-          )}
-
-        </div>
-
-        <p class="muted lp-note">
-          Fastest session pace is the fastest average pace
-          of a logged session, not a verified mile or race record.
-        </p>
-
-      </div>
-    `;
-  }
-
-  /* NUTRITION PROGRESS */
-
-  function macroBar(label, actual, target, unit, color) {
-    const percentage =
-      actual !== null && Number(target) > 0
-        ? actual / Number(target) * 100
-        : 0;
-
-    return `
-      <div class="lp-macro">
-
-        <div class="row">
-
-          <strong>${safe(label)}</strong>
-
-          <span>
-            ${formatNumber(actual)} /
-            ${formatNumber(Number(target))} ${unit}
-          </span>
-
-        </div>
-
-        <div class="lp-progress-bar">
-
-          <div style="
-            width:${Math.min(100, Math.max(0, percentage))}%;
-            background:${color};
-          "></div>
-
-        </div>
-
-      </div>
-    `;
-  }
-
-  function nutritionCard(foods) {
-    const summary = nutritionSummary(foods);
-    const targets = data.settings;
-
-    const days = dailyNutrition(foods)
-      .filter(day => day.date < today());
-
-    return `
-      <div class="card">
-
-        <h2>Nutrition Progress</h2>
-
-        <p class="muted">
-          Average intake on recorded days, excluding today.
-        </p>
-
-        ${macroBar(
-          "Calories", summary.calories,
-          targets.calories, "kcal", COLORS.green
-        )}
-
-        ${macroBar(
-          "Protein", summary.protein,
-          targets.protein, "g", COLORS.blue
-        )}
-
-        ${macroBar(
-          "Carbohydrates", summary.carbs,
-          targets.carbs, "g", COLORS.orange
-        )}
-
-        ${macroBar(
-          "Fat", summary.fat,
-          targets.fat, "g", COLORS.purple
-        )}
-
-        <div class="lp-metrics">
-
-          ${metric(
-            "Days within 10% of calorie target",
-            summary.calorieAdherence === null
-              ? "—"
-              : formatNumber(summary.calorieAdherence) + "%"
-          )}
-
-          ${metric(
-            "Days meeting protein target",
-            summary.proteinAdherence === null
-              ? "—"
-              : formatNumber(summary.proteinAdherence) + "%"
-          )}
-
-        </div>
-
-        <h3>Daily Calorie Intake</h3>
-
-        ${lineChart(days.map(day => ({
-          date: day.date,
-          value: day.calories
-        })), {
-          color: COLORS.green,
-          label: "Daily calorie intake"
-        })}
-
-        <h3>Daily Protein Intake</h3>
-
-        ${lineChart(days.map(day => ({
-          date: day.date,
-          value: day.protein
-        })), {
-          color: COLORS.blue,
-          label: "Daily protein intake"
-        })}
-
-        <p class="muted lp-note">
-          Adherence is measured against your current nutrition
-          targets. Unlogged days are excluded, and partially
-          logged past days may affect the averages.
-        </p>
-
-      </div>
-    `;
-  }
-
-  /* BODY MEASUREMENTS */
-
-  function measurementsCard(measurements) {
-    const sorted = sortByDate(measurements);
 
     const fields = [
       ["waist", "Waist"],
@@ -1292,478 +933,1712 @@
       ["hips", "Hips"],
       ["neck", "Neck"],
       ["shoulders", "Shoulders"],
-      ["bodyFat", "Body fat"]
+      ["bodyFat", "Body Fat"]
     ];
 
-    const rows = fields.map(([key, label]) => {
-      const entries = sorted
-        .map(item => numeric(item[key]))
-        .filter(value => value !== null && value > 0);
+    return fields.map(([key, label]) => {
+      const values = records
+        .filter(record => num(record[key]) > 0)
+        .map(record => num(record[key]));
 
-      if (!entries.length) return "";
+      if (!values.length) return null;
 
-      const first = entries[0];
-      const latest = entries[entries.length - 1];
+      const first = values[0];
+      const latest = values[values.length - 1];
 
-      const unit = key === "bodyFat" ? "%" : " in";
+      return {
+        key,
+        label,
+        first,
+        latest,
+        change: values.length > 1
+          ? latest - first
+          : null,
+        unit: key === "bodyFat" ? "%" : " in"
+      };
+    }).filter(Boolean);
+  }
 
+  /* NUTRITION ANALYTICS */
+
+  function nutritionStats(range = getRange()) {
+    const foods = filterRecords(
+      data.foods,
+      range
+    ).filter(food => food.date < today());
+
+    const days = {};
+
+    foods.forEach(food => {
+      if (!days[food.date]) {
+        days[food.date] = {
+          calories: 0,
+          protein: 0,
+          carbs: 0,
+          fat: 0
+        };
+      }
+
+      Object.keys(days[food.date])
+        .forEach(key => {
+          days[food.date][key] += num(food[key]);
+        });
+    });
+
+    const records = Object.values(days);
+
+    const calorieTarget = num(
+      data.settings.calories
+    );
+
+    const proteinTarget = num(
+      data.settings.protein
+    );
+
+    const calorieDays = records.filter(day =>
+      calorieTarget > 0 &&
+      Math.abs(day.calories - calorieTarget)
+        <= calorieTarget * 0.1
+    ).length;
+
+    const proteinDays = records.filter(day =>
+      proteinTarget > 0 &&
+      day.protein >= proteinTarget
+    ).length;
+
+    return {
+      loggedDays: records.length,
+
+      calories: average(
+        records.map(day => day.calories)
+      ),
+
+      protein: average(
+        records.map(day => day.protein)
+      ),
+
+      carbs: average(
+        records.map(day => day.carbs)
+      ),
+
+      fat: average(
+        records.map(day => day.fat)
+      ),
+
+      calorieAdherence: percent(
+        calorieDays,
+        records.length
+      ),
+
+      proteinAdherence: percent(
+        proteinDays,
+        records.length
+      )
+    };
+  }
+
+  function hydrationStats(range = getRange()) {
+    const records = Object.entries(
+      data.water || {}
+    ).filter(([date, amount]) =>
+      date >= range.start &&
+      date <= effectiveEnd(range) &&
+      date < today() &&
+      num(amount) > 0
+    );
+
+    return {
+      days: records.length,
+      average: average(
+        records.map(([, amount]) => num(amount))
+      )
+    };
+  }
+
+  /* PROGRAM CONSISTENCY */
+
+  function programConsistency(range = getRange()) {
+    const programStart = data.settings.startDate;
+
+    const programEnd = addDays(
+      programStart,
+      83
+    );
+
+    const start = range.start > programStart
+      ? range.start
+      : programStart;
+
+    const end = [
+      range.end,
+      programEnd,
+      today()
+    ].sort()[0];
+
+    let plannedStrength = 0;
+    let completedStrength = 0;
+
+    let plannedRuns = 0;
+    let completedRuns = 0;
+
+    dateList(start, end).forEach(date => {
+      const day = new Date(
+        date + "T12:00:00"
+      ).getDay();
+
+      const week = Math.floor(
+        (
+          dateNumber(date) -
+          dateNumber(programStart)
+        ) / DAY_MS / 7
+      ) + 1;
+
+      if (
+        typeof PROGRAM !== "undefined" &&
+        PROGRAM[day]?.exercises?.length
+      ) {
+        plannedStrength++;
+
+        if (window.strengthComplete?.(date)) {
+          completedStrength++;
+        }
+      }
+
+      if (window.runPrescription?.(day, week)) {
+        plannedRuns++;
+
+        if (window.runningComplete?.(date)) {
+          completedRuns++;
+        }
+      }
+    });
+
+    return {
+      plannedStrength,
+      completedStrength,
+      plannedRuns,
+      completedRuns
+    };
+  }
+
+  /* REUSABLE CHART */
+
+  function lineChart(
+    points,
+    color = "#4ade80",
+    unit = ""
+  ) {
+    const valid = points.filter(point =>
+      Number.isFinite(point.value)
+    );
+
+    if (!valid.length) {
       return `
-        <div class="lp-record-row">
+        <div class="progress-empty">
+          No records for this date range.
+        </div>
+      `;
+    }
 
-          <div>
+    const width = 340;
+    const height = 170;
 
-            <strong>${label}</strong>
+    const left = 48;
+    const right = 12;
+    const top = 15;
+    const bottom = 30;
 
-            <div class="muted">
-              ${formatNumber(first, 1)} →
-              ${formatNumber(latest, 1)}${unit}
+    const values = valid.map(
+      point => point.value
+    );
+
+    let minimum = Math.min(...values);
+    let maximum = Math.max(...values);
+
+    const padding = Math.max(
+      (maximum - minimum) * 0.12,
+      0.5
+    );
+
+    minimum -= padding;
+    maximum += padding;
+
+    const firstDate = dateNumber(valid[0].date);
+
+    const lastDate = dateNumber(
+      valid[valid.length - 1].date
+    );
+
+    const x = date =>
+      firstDate === lastDate
+        ? (left + width - right) / 2
+        : left +
+          (
+            dateNumber(date) - firstDate
+          ) / (lastDate - firstDate) *
+          (width - left - right);
+
+    const y = value =>
+      top +
+      (maximum - value) /
+      (maximum - minimum) *
+      (height - top - bottom);
+
+    const path = valid.map(
+      (point, index) =>
+        `${index ? "L" : "M"} ` +
+        `${x(point.date)} ${y(point.value)}`
+    ).join(" ");
+
+    return `
+      <svg
+        class="progress-chart"
+        viewBox="0 0 ${width} ${height}"
+        role="img"
+        aria-label="Progress over time">
+
+        ${[0, 1, 2, 3].map(index => {
+          const value =
+            maximum -
+            (maximum - minimum) / 3 * index;
+
+          const position = y(value);
+
+          return `
+            <line
+              x1="${left}"
+              y1="${position}"
+              x2="${width - right}"
+              y2="${position}"
+              stroke="#303844"
+              stroke-dasharray="4 4"/>
+
+            <text
+              x="${left - 7}"
+              y="${position + 4}"
+              fill="#94a3b8"
+              font-size="10"
+              text-anchor="end">
+
+              ${value.toFixed(1)}
+
+            </text>
+          `;
+        }).join("")}
+
+        <path
+          d="${path}"
+          fill="none"
+          stroke="${color}"
+          stroke-width="2.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"/>
+
+        ${valid.length <= 40
+          ? valid.map(point => `
+            <circle
+              cx="${x(point.date)}"
+              cy="${y(point.value)}"
+              r="3"
+              fill="${color}">
+
+              <title>
+                ${esc(point.date)}:
+                ${point.value.toFixed(1)}
+                ${esc(unit)}
+              </title>
+
+            </circle>
+          `).join("")
+          : ""}
+
+        <text
+          x="${left}"
+          y="${height - 5}"
+          fill="#94a3b8"
+          font-size="10">
+
+          ${formatDate(valid[0].date)}
+
+        </text>
+
+        ${valid.length > 1 ? `
+          <text
+            x="${width - right}"
+            y="${height - 5}"
+            fill="#94a3b8"
+            font-size="10"
+            text-anchor="end">
+
+            ${formatDate(
+              valid[valid.length - 1].date
+            )}
+
+          </text>
+        ` : ""}
+
+      </svg>
+    `;
+  }
+
+  /* UI HELPERS */
+
+  function metric(label, value, color = "#4ade80") {
+    return `
+      <div class="progress-metric">
+
+        <span class="muted small">
+          ${esc(label)}
+        </span>
+
+        <strong style="color:${color}">
+          ${esc(value)}
+        </strong>
+
+      </div>
+    `;
+  }
+
+  function metricGrid(items) {
+    return `
+      <div class="progress-metric-grid">
+        ${items.map(item =>
+          metric(...item)
+        ).join("")}
+      </div>
+    `;
+  }
+
+  function progressBar(value, color) {
+    return `
+      <div class="lifetime-progress-track">
+
+        <div style="
+          width:${Math.max(
+            0,
+            Math.min(100, value || 0)
+          )}%;
+          background:${color}">
+        </div>
+
+      </div>
+    `;
+  }
+
+  /* DATE FILTER INTERFACE */
+
+  function filterHTML(range) {
+    const options = [
+      ["program", "Program"],
+      ["30", "30 Days"],
+      ["90", "90 Days"],
+      ["all", "All Time"],
+      ["custom", "Custom"]
+    ];
+
+    return `
+      <div class="card">
+
+        <div class="progress-eyebrow">
+          LIFETIME FITNESS TRACKING
+        </div>
+
+        <h2>Progress Overview</h2>
+
+        <div class="progress-period-options">
+
+          ${options.map(([id, label]) => `
+            <button
+              class="progress-period-button
+                ${selectedPeriod === id
+                  ? "period-active" : ""}"
+
+              onclick="changeProgressPeriod('${id}')">
+
+              ${label}
+
+            </button>
+          `).join("")}
+
+        </div>
+
+        ${selectedPeriod === "custom" ? `
+          <div class="progress-metric-grid">
+
+            <div>
+
+              <label>Start date</label>
+
+              <input
+                id="progressStartDate"
+                type="date"
+                max="${today()}"
+                value="${esc(range.start)}">
+
+            </div>
+
+            <div>
+
+              <label>End date</label>
+
+              <input
+                id="progressEndDate"
+                type="date"
+                max="${today()}"
+                value="${esc(range.end)}">
+
             </div>
 
           </div>
 
-          <strong>
-            ${entries.length >= 2
-              ? signed(latest - first) + unit
-              : "—"}
+          <button
+            class="secondary full"
+            onclick="applyProgressDates()">
+            Apply Date Range
+          </button>
+        ` : ""}
+
+        <p class="muted small">
+
+          ${esc(range.label)} ·
+          ${esc(range.start)} –
+          ${esc(range.end)}
+
+        </p>
+
+      </div>
+    `;
+  }
+
+  /* OVERVIEW */
+
+  function overviewHTML(range) {
+    const routine = routineStats(range);
+    const strength = strengthStats(range);
+    const running = runningStats(range);
+    const mobility = mobilityStats(range);
+
+    return `
+      <div class="card progress-overview-card">
+
+        <h2>Your Activity</h2>
+
+        ${metricGrid([
+          [
+            "Routine adherence",
+            percentLabel(routine.adherence)
+          ],
+          [
+            "Strength training days",
+            strength.trainingDays
+          ],
+          [
+            "Running distance",
+            `${running.miles.toFixed(2)} mi`,
+            "#60a5fa"
+          ],
+          [
+            "Mobility & stretching",
+            duration(mobility.totalSeconds),
+            "#a78bfa"
+          ],
+          [
+            "Independent workouts",
+            strength.independentSessions
+          ],
+          [
+            "Perfect routine days",
+            routine.perfectDays
+          ]
+        ])}
+
+      </div>
+    `;
+  }
+
+  /* DAILY ROUTINE ANALYTICS UI */
+
+  function routineHTML(range) {
+    const stats = routineStats(range);
+
+    return `
+      <div class="card">
+
+        <div class="progress-eyebrow">
+          DAILY HABITS
+        </div>
+
+        <h2>Routine Consistency</h2>
+
+        <div class="progress-flex-row">
+
+          <span class="muted">
+            Overall routine adherence
+          </span>
+
+          <strong class="green">
+            ${percentLabel(stats.adherence)}
           </strong>
 
         </div>
-      `;
-    }).filter(Boolean).join("");
+
+        ${progressBar(
+          stats.adherence,
+          "#4ade80"
+        )}
+
+        ${stats.habits.map(habit => `
+          <div class="progress-habit">
+
+            <div class="progress-flex-row">
+
+              <strong>
+                ${esc(habit.name)}
+              </strong>
+
+              <strong style="color:${habit.color}">
+
+                ${percentLabel(habit.adherence)}
+
+              </strong>
+
+            </div>
+
+            ${progressBar(
+              habit.adherence,
+              habit.color
+            )}
+
+            <div class="progress-flex-row muted small">
+
+              <span>
+                ${habit.completedDays} completed days
+              </span>
+
+              <span>
+                ${habit.currentStreak} day streak
+              </span>
+
+            </div>
+
+            <div class="muted small">
+              Best streak:
+              ${habit.longestStreak} days
+            </div>
+
+          </div>
+        `).join("")}
+
+        <p class="muted small">
+          Tracking begins when the V8.3 routine
+          is activated. Unfinished tasks today
+          do not reduce historical adherence.
+          Nutrition and hydration are not
+          daily checklist requirements.
+        </p>
+
+      </div>
+
+      <div class="card">
+
+        <h2>Complete Routine Streaks</h2>
+
+        ${metricGrid([
+          [
+            "Current streak",
+            `${stats.currentStreak} days`,
+            "#fbbf24"
+          ],
+          [
+            "Longest streak",
+            `${stats.longestStreak} days`
+          ],
+          [
+            "Perfect days",
+            stats.perfectDays
+          ],
+          [
+            "Completed tasks",
+            stats.completedTasks
+          ]
+        ])}
+
+        <p class="muted small">
+          A perfect day means completing all
+          applicable morning and evening tasks,
+          including scheduled training when
+          a program is active. Streaks are
+          calculated within the selected period.
+        </p>
+
+      </div>
+    `;
+  }
+
+  /* MOBILITY ANALYTICS UI */
+
+  function mobilityHTML(range) {
+    const stats = mobilityStats(range);
+
+    return `
+      <div class="card">
+
+        <div class="progress-eyebrow">
+          MOBILITY & FLEXIBILITY
+        </div>
+
+        <h2>Morning Mobility</h2>
+
+        ${metricGrid([
+          [
+            "Completed sessions",
+            stats.morning.completed,
+            "#fbbf24"
+          ],
+          [
+            "Total time",
+            duration(stats.morning.seconds),
+            "#fbbf24"
+          ],
+          [
+            "Partial sessions",
+            stats.morning.partial
+          ],
+          [
+            "Completed days",
+            stats.morning.completedDays
+          ]
+        ])}
+
+      </div>
+
+      <div class="card">
+
+        <h2>Nightly Stretching</h2>
+
+        ${metricGrid([
+          [
+            "Completed sessions",
+            stats.evening.completed,
+            "#a78bfa"
+          ],
+          [
+            "Total time",
+            duration(stats.evening.seconds),
+            "#a78bfa"
+          ],
+          [
+            "Partial sessions",
+            stats.evening.partial
+          ],
+          [
+            "Completed days",
+            stats.evening.completedDays
+          ]
+        ])}
+
+        <div class="progress-total-time">
+
+          <span class="muted">
+            Combined mobility & stretching time
+          </span>
+
+          <strong>
+            ${duration(stats.totalSeconds)}
+          </strong>
+
+        </div>
+
+      </div>
+    `;
+  }
+
+  /* RECENT ROUTINE CALENDAR */
+
+  function routineCalendarHTML(range) {
+    const end = effectiveEnd(range);
+
+    const start = [
+      addDays(end, -6),
+      range.start
+    ].sort().pop();
+
+    const dates = dateList(start, end);
+
+    if (!dates.length) return "";
+
+    return `
+      <div class="card">
+
+        <h2>Routine Calendar</h2>
+
+        <p class="muted small">
+          Last seven days in the selected period.
+        </p>
+
+        <div class="progress-calendar"
+             style="grid-template-columns:
+               minmax(70px,1.6fr)
+               repeat(${dates.length},minmax(0,1fr))">
+
+          <span></span>
+
+          ${dates.map(date => `
+            <span class="muted small">
+              ${new Date(date + "T12:00:00")
+                .toLocaleDateString("en-US", {
+                  weekday: "short"
+                }).slice(0, 1)}
+            </span>
+          `).join("")}
+
+          ${HABITS.map(habit => `
+
+            <span class="progress-calendar-label">
+
+              ${esc({
+                morningMobility: "Mobility",
+                nightlyStretching: "Stretching",
+                creatine: "Creatine",
+                vitamins: "Vitamins",
+                weight: "Weight"
+              }[habit.id])}
+
+            </span>
+
+            ${dates.map(date => {
+              const completed = habitCompleted(
+                habit.id,
+                date
+              );
+
+              const tracked =
+                date >= trackingStartFor(habit.id);
+
+              return `
+                <span
+                  class="progress-calendar-dot"
+
+                  style="color:${
+                    completed
+                      ? habit.color
+                      : "#64748b"
+                  }"
+
+                  title="${date}">
+
+                  ${completed
+                    ? "✓"
+                    : tracked ? "○" : "—"}
+
+                </span>
+              `;
+            }).join("")}
+
+          `).join("")}
+
+        </div>
+
+      </div>
+    `;
+  }
+
+  /* PROGRAM ADHERENCE UI */
+
+  function programHTML(range) {
+    const stats = programConsistency(range);
+
+    if (
+      !stats.plannedStrength &&
+      !stats.plannedRuns
+    ) return "";
+
+    return `
+      <div class="card">
+
+        <h2>Program Consistency</h2>
+
+        <div class="progress-flex-row">
+
+          <strong>Scheduled strength</strong>
+
+          <span class="green">
+            ${stats.completedStrength}/
+            ${stats.plannedStrength}
+          </span>
+
+        </div>
+
+        ${progressBar(
+          percent(
+            stats.completedStrength,
+            stats.plannedStrength
+          ),
+          "#4ade80"
+        )}
+
+        <div class="progress-flex-row">
+
+          <strong>Scheduled runs</strong>
+
+          <span style="color:#60a5fa">
+            ${stats.completedRuns}/
+            ${stats.plannedRuns}
+          </span>
+
+        </div>
+
+        ${progressBar(
+          percent(
+            stats.completedRuns,
+            stats.plannedRuns
+          ),
+          "#60a5fa"
+        )}
+
+        <p class="muted small">
+          Scheduled sessions through today.
+          Independent workouts remain part
+          of your lifetime activity totals.
+        </p>
+
+      </div>
+    `;
+  }
+
+  /* BODYWEIGHT UI */
+
+  function bodyweightHTML(range) {
+    const stats = weightStats(range);
+
+    return `
+      <div class="card">
+
+        <h2>Bodyweight Trend</h2>
+
+        ${metricGrid([
+          [
+            "First recorded",
+            display(stats.first, 1, " lbs")
+          ],
+          [
+            "Latest recorded",
+            display(stats.latest, 1, " lbs")
+          ],
+          [
+            "Weight change",
+            stats.change === null
+              ? "—"
+              : `${stats.change > 0 ? "+" : ""}` +
+                `${stats.change.toFixed(1)} lbs`,
+            "#e2e8f0"
+          ],
+          [
+            "Latest 7-day average",
+            display(
+              stats.rollingAverage,
+              1,
+              " lbs"
+            )
+          ]
+        ])}
+
+        ${lineChart(
+          stats.history.map(record => ({
+            date: record.date,
+            value: record.rollingAverage
+          })),
+          "#4ade80",
+          "lbs"
+        )}
+
+        <p class="muted small">
+          Chart displays a rolling seven-day
+          average of recorded daily weights.
+          Missing weigh-ins are not treated as zero.
+        </p>
+
+      </div>
+    `;
+  }
+
+  /* PERSONAL RECORDS UI */
+
+  function personalRecordsHTML() {
+    const records = personalRecords();
+
+    const running = runningStats({
+      start: earliestRecord(),
+      end: today()
+    });
+
+    return `
+      <div class="card">
+
+        <div class="progress-eyebrow">
+          ALL-TIME ACHIEVEMENTS
+        </div>
+
+        <h2>Lifetime Personal Records</h2>
+
+        ${records.length
+          ? records.map(record => `
+            <div class="progress-pr-row">
+
+              <div>
+
+                <strong>
+                  ${esc(record.exercise)}
+                </strong>
+
+                ${record.estimatedMax !== null ? `
+                  <div class="muted small">
+                    Estimated 1RM:
+                    ${Math.round(
+                      record.estimatedMax
+                    )} lbs
+                  </div>
+                ` : ""}
+
+                ${record.heaviest ? `
+                  <div class="muted small">
+                    ${esc(record.heaviest.date)}
+                  </div>
+                ` : ""}
+
+              </div>
+
+              <div style="text-align:right">
+
+                ${record.heaviest ? `
+                  <strong class="green">
+                    ${num(record.heaviest.weight)}
+                    lbs
+                  </strong>
+
+                  <div class="muted small">
+                    × ${num(record.heaviest.reps)}
+                    reps
+                  </div>
+                ` : ""}
+
+                ${record.bestReps ? `
+                  <div class="green small">
+                    ${record.bestReps} BW reps
+                  </div>
+                ` : ""}
+
+                ${record.bestHold ? `
+                  <div class="green small">
+                    ${record.bestHold} sec hold
+                  </div>
+                ` : ""}
+
+              </div>
+
+            </div>
+          `).join("")
+          : `
+            <p class="muted">
+              Log your first workout to begin
+              building personal records.
+            </p>
+          `}
+
+        ${metricGrid([
+          [
+            "Longest run",
+            running.longestRun > 0
+              ? `${running.longestRun.toFixed(2)} mi`
+              : "—",
+            "#60a5fa"
+          ],
+          [
+            "Fastest session pace",
+            running.fastestPace,
+            "#60a5fa"
+          ]
+        ])}
+
+        <p class="muted small">
+          Lifetime records are not affected
+          by the selected date filter.
+          Estimated 1RM uses the Epley formula
+          for sets of 1–12 repetitions.
+          Running pace records are full-session
+          averages, not individual mile splits.
+        </p>
+
+      </div>
+    `;
+  }
+
+  /* STRENGTH ANALYTICS UI */
+
+  function strengthHTML(range) {
+    const stats = strengthStats(range);
+
+    const history = exerciseHistory(
+      selectedExercise,
+      range
+    );
+
+    const weighted = history.some(
+      record => record.estimatedMax !== null
+    );
+
+    const timed = !weighted && history.some(
+      record => record.hold > 0
+    );
+
+    const points = history.map(record => ({
+      date: record.date,
+      value: weighted
+        ? record.estimatedMax
+        : timed
+          ? record.hold
+          : record.reps
+    }));
+
+    const validPoints = points.filter(
+      point => Number.isFinite(point.value)
+    );
+
+    const best = validPoints.length
+      ? Math.max(
+          ...validPoints.map(point => point.value)
+        )
+      : null;
+
+    const first = validPoints[0]?.value ?? null;
+
+    const latest =
+      validPoints[validPoints.length - 1]
+        ?.value ?? null;
+
+    const unit = weighted
+      ? " lbs"
+      : timed ? " sec" : " reps";
+
+    return `
+      <div class="card">
+
+        <h2>Strength Training</h2>
+
+        ${metricGrid([
+          ["Training days", stats.trainingDays],
+          ["Total sets", stats.sets],
+          [
+            "Recorded volume",
+            `${Math.round(stats.volume)
+              .toLocaleString()} lbs`
+          ],
+          ["Exercises trained", stats.exercises]
+        ])}
+
+        <label>Exercise progress</label>
+
+        <select
+          onchange="changeProgressExercise(this.value)">
+
+          ${exerciseNames().map(exercise => `
+            <option
+              value="${esc(exercise)}"
+              ${exercise === selectedExercise
+                ? "selected" : ""}>
+
+              ${esc(exercise)}
+
+            </option>
+          `).join("")}
+
+        </select>
+
+        <h3>${esc(selectedExercise)}</h3>
+
+        <p class="muted small">
+
+          ${weighted
+            ? "Estimated one-rep max"
+            : timed
+              ? "Longest recorded hold"
+              : "Best repetitions per training day"}
+
+        </p>
+
+        ${metricGrid([
+          [
+            "First",
+            display(first, 1, unit)
+          ],
+          [
+            "Latest",
+            display(latest, 1, unit)
+          ],
+          [
+            "Best in period",
+            display(best, 1, unit)
+          ],
+          [
+            "Training days",
+            history.length
+          ]
+        ])}
+
+        ${lineChart(
+          points,
+          "#4ade80",
+          unit
+        )}
+
+        <p class="muted small">
+          Volume is calculated from recorded
+          weight × repetitions. Bodyweight
+          and timed exercises are excluded
+          from weighted volume.
+        </p>
+
+      </div>
+    `;
+  }
+
+  /* INDEPENDENT WORKOUTS UI */
+
+  function independentHTML(range) {
+    const sessions = filterRecords(
+      data.workoutSessions,
+      range
+    ).sort((a, b) =>
+      String(b.finishedAt || b.date)
+        .localeCompare(
+          String(a.finishedAt || a.date)
+        )
+    );
+
+    const totalSeconds = sum(
+      sessions,
+      "durationSeconds"
+    );
+
+    return `
+      <div class="card">
+
+        <h2>Independent Workouts</h2>
+
+        ${metricGrid([
+          ["Workouts", sessions.length],
+          [
+            "Total training time",
+            duration(totalSeconds)
+          ],
+          [
+            "Total sets",
+            sum(sessions, "totalSets")
+          ],
+          [
+            "Average duration",
+            sessions.length
+              ? duration(
+                  totalSeconds / sessions.length
+                )
+              : "—"
+          ]
+        ])}
+
+        ${sessions.length ? `
+
+          <h3>Recent Workouts</h3>
+
+          ${sessions.slice(0, 10).map(session => `
+            <div class="progress-pr-row">
+
+              <div>
+
+                <strong>
+                  ${esc(session.name || "Workout")}
+                </strong>
+
+                <div class="muted small">
+                  ${esc(session.date)}
+                  · ${num(session.exerciseCount)}
+                  exercises
+                  · ${num(session.totalSets)} sets
+                </div>
+
+              </div>
+
+              <strong class="green">
+                ${duration(
+                  num(session.durationSeconds)
+                )}
+              </strong>
+
+            </div>
+          `).join("")}
+
+          ${sessions.length > 10 ? `
+            <p class="muted small">
+              Showing the 10 most recent workouts.
+              All ${sessions.length} sessions are
+              included in the statistics.
+            </p>
+          ` : ""}
+
+        ` : `
+
+          <p class="muted">
+            Independent workouts will appear
+            here whenever you train outside
+            your scheduled program.
+          </p>
+
+        `}
+
+      </div>
+    `;
+  }
+
+  /* RUNNING UI */
+
+  function runningHTML(range) {
+    const stats = runningStats(range);
+
+    const daily = dailyRunning(range);
+
+    return `
+      <div class="card">
+
+        <h2>Running Performance</h2>
+
+        ${metricGrid([
+          [
+            "Runs completed",
+            stats.sessions,
+            "#60a5fa"
+          ],
+          [
+            "Total distance",
+            `${stats.miles.toFixed(2)} mi`,
+            "#60a5fa"
+          ],
+          [
+            "Total running time",
+            duration(stats.minutes * 60),
+            "#60a5fa"
+          ],
+          [
+            "Average pace",
+            stats.averagePace,
+            "#60a5fa"
+          ],
+          [
+            "Longest run",
+            `${stats.longestRun.toFixed(2)} mi`
+          ],
+          [
+            "Fastest session pace",
+            stats.fastestPace
+          ],
+          [
+            "Average logged heart rate",
+            display(
+              stats.averageHeartRate,
+              0,
+              " bpm"
+            )
+          ]
+        ])}
+
+        <h3>Daily Running Distance</h3>
+
+        ${lineChart(
+          daily.map(record => ({
+            date: record.date,
+            value: record.miles
+          })),
+          "#60a5fa",
+          "mi"
+        )}
+
+        <p class="muted small">
+          Average pace is calculated using
+          total duration divided by total
+          distance across valid runs.
+          Heart rate is optional and comes
+          only from your manually logged runs.
+        </p>
+
+      </div>
+    `;
+  }
+
+  /* NUTRITION UI */
+
+  function nutritionHTML(range) {
+    const stats = nutritionStats(range);
+    const water = hydrationStats(range);
+
+    return `
+      <div class="card">
+
+        <h2>Nutrition Consistency</h2>
+
+        ${metricGrid([
+          [
+            "Average calories",
+            display(stats.calories)
+          ],
+          [
+            "Average protein",
+            display(stats.protein, 0, " g")
+          ],
+          [
+            "Average carbs",
+            display(stats.carbs, 0, " g")
+          ],
+          [
+            "Average fat",
+            display(stats.fat, 0, " g")
+          ],
+          [
+            "Calorie target adherence",
+            percentLabel(
+              stats.calorieAdherence
+            )
+          ],
+          [
+            "Protein target adherence",
+            percentLabel(
+              stats.proteinAdherence
+            )
+          ],
+          [
+            "Days with food logged",
+            stats.loggedDays
+          ],
+          [
+            "Average logged hydration",
+            display(water.average, 0, " oz")
+          ]
+        ])}
+
+        <p class="muted small">
+          Averages exclude today and unlogged
+          days. Calorie adherence means within
+          10% of your current calorie target.
+          Protein adherence means meeting or
+          exceeding your current protein target.
+          These statistics do not affect your
+          daily routine completion score.
+        </p>
+
+      </div>
+    `;
+  }
+
+  /* MEASUREMENT UI */
+
+  function measurementsHTML(range) {
+    const stats = measurementStats(range);
 
     return `
       <div class="card">
 
         <h2>Body Measurements</h2>
 
-        ${rows || empty("No body measurements recorded.")}
+        ${stats.length
+          ? stats.map(record => `
+            <div class="progress-pr-row">
 
-        <p class="muted lp-note">
-          Changes compare the first and latest measurements
-          within the selected period.
-        </p>
+              <div>
 
-      </div>
-    `;
-  }
+                <strong>
+                  ${esc(record.label)}
+                </strong>
 
-  /* RECOVERY PROGRESS */
+                <div class="muted small">
+                  ${record.first.toFixed(1)}
+                  ${esc(record.unit)}
+                  →
+                  ${record.latest.toFixed(1)}
+                  ${esc(record.unit)}
+                </div>
 
-  function recoveryCard(recovery) {
-    const sorted = sortByDate(recovery);
+              </div>
 
-    const sleep = average(
-      sorted.map(item => numeric(item.sleepHours))
-    );
+              <strong>
 
-    const score = average(
-      sorted.map(item => numeric(item.recoveryScore))
-    );
+                ${record.change === null
+                  ? "—"
+                  : `${record.change > 0 ? "+" : ""}` +
+                    `${record.change.toFixed(1)}` +
+                    esc(record.unit)}
 
-    return `
-      <div class="card">
+              </strong>
 
-        <h2>Recovery Trends</h2>
-
-        <div class="lp-metrics">
-
-          ${metric(
-            "Average sleep",
-            sleep === null
-              ? "—"
-              : formatNumber(sleep, 1) + " hr"
-          )}
-
-          ${metric(
-            "Average recovery score",
-            score === null
-              ? "—"
-              : formatNumber(score)
-          )}
-
-          ${metric(
-            "Average resting heart rate",
-            formatNumber(average(
-              sorted.map(item => numeric(item.restingHR))
-            ))
-          )}
-
-          ${metric(
-            "Daily assessments",
-            sorted.length
-          )}
-
-        </div>
-
-        ${lineChart(sorted.map(item => ({
-          date: item.date,
-          value: numeric(item.sleepHours)
-        })), {
-          color: COLORS.purple,
-          decimals: 1,
-          label: "Sleep duration"
-        })}
-
-        <p class="muted lp-note">
-          Chart displays recorded sleep duration in hours.
-        </p>
+            </div>
+          `).join("")
+          : `
+            <p class="muted">
+              Record your body measurements
+              to track changes over time.
+            </p>
+          `}
 
       </div>
     `;
   }
 
-  /* TRAINING CONSISTENCY */
-
-  function consistencyCard(sets, runs, range) {
-    const strengthDays = uniqueDays(sets);
-    const runningDays = uniqueDays(runs);
-
-    const activeDays = new Set([
-      ...strengthDays,
-      ...runningDays
-    ]);
-
-    let programMetrics = "";
-
-    if (selectedPeriod === "program") {
-      const elapsedEnd = range.end < today()
-        ? range.end
-        : today();
-
-      let scheduledStrength = 0;
-      let completedStrength = 0;
-      let scheduledRunning = 0;
-      let completedRunning = 0;
-
-      for (
-        let date = range.start;
-        date <= elapsedEnd;
-        date = addDays(date, 1)
-      ) {
-        const day = new Date(date + "T12:00:00").getDay();
-
-        if (day !== 0) {
-          scheduledStrength++;
-
-          const complete =
-            typeof window.strengthComplete === "function"
-              ? window.strengthComplete(date)
-              : strengthDays.includes(date);
-
-          if (complete) completedStrength++;
-        }
-
-        if ([1, 3, 5, 6].includes(day)) {
-          scheduledRunning++;
-
-          const complete =
-            typeof window.runningComplete === "function"
-              ? window.runningComplete(date)
-              : runningDays.includes(date);
-
-          if (complete) completedRunning++;
-        }
-      }
-
-      programMetrics = `
-        <div class="lp-divider"></div>
-
-        <h3>Program Adherence</h3>
-
-        <div class="lp-metrics">
-
-          ${metric(
-            "Strength / core sessions",
-            completedStrength + " / " + scheduledStrength
-          )}
-
-          ${metric(
-            "Scheduled runs",
-            completedRunning + " / " + scheduledRunning
-          )}
-
-          ${metric(
-            "Strength adherence",
-            scheduledStrength
-              ? formatNumber(
-                  completedStrength / scheduledStrength * 100
-                ) + "%"
-              : "—"
-          )}
-
-          ${metric(
-            "Running adherence",
-            scheduledRunning
-              ? formatNumber(
-                  completedRunning / scheduledRunning * 100
-                ) + "%"
-              : "—"
-          )}
-
-        </div>
-
-        <p class="muted lp-note">
-          Program adherence counts scheduled sessions through
-          today. Today's unfinished sessions are included
-          in the scheduled total.
-        </p>
-      `;
-    }
-
-    return `
-      <div class="card">
-
-        <h2>Training Consistency</h2>
-
-        <div class="lp-metrics">
-
-          ${metric("Strength training days", strengthDays.length)}
-
-          ${metric("Running days", runningDays.length)}
-
-          ${metric("Total active days", activeDays.size)}
-
-          ${metric(
-            "Most recent training day",
-            activeDays.size
-              ? shortDate([...activeDays].sort().at(-1))
-              : "—"
-          )}
-
-        </div>
-
-        ${programMetrics}
-
-      </div>
-    `;
-  }
-
-  /* MAIN RENDER */
+  /* MAIN DASHBOARD */
 
   function renderLifetimeProgress() {
-    const container = $("advancedProgress");
+    const container = document.getElementById(
+      "advancedProgress"
+    );
 
     if (!container) return;
 
     const range = getRange();
 
-    const sets = filterRecords(records("sets"), range);
-    const runs = filterRecords(records("runs"), range);
-    const weights = filterRecords(records("weights"), range);
-    const foods = filterRecords(records("foods"), range);
-    const measurements = filterRecords(
-      records("measurements"), range
-    );
+    container.innerHTML = `
 
-    const recovery = filterRecords(
-      records("recoveryLogs"), range
-    );
+      ${filterHTML(range)}
 
-    container.innerHTML =
-      filterCard(range) +
-      overviewCard(sets, runs, weights, foods) +
-      consistencyCard(sets, runs, range) +
-      bodyweightCard(weights) +
-      personalRecordsCard() +
-      strengthCard(sets) +
-      runningCard(runs) +
-      nutritionCard(foods) +
-      measurementsCard(measurements) +
-      recoveryCard(recovery);
+      ${overviewHTML(range)}
+
+      ${routineHTML(range)}
+
+      ${routineCalendarHTML(range)}
+
+      ${mobilityHTML(range)}
+
+      ${programHTML(range)}
+
+      ${bodyweightHTML(range)}
+
+      ${strengthHTML(range)}
+
+      ${personalRecordsHTML()}
+
+      ${independentHTML(range)}
+
+      ${runningHTML(range)}
+
+      ${nutritionHTML(range)}
+
+      ${measurementsHTML(range)}
+
+    `;
   }
 
   /* STYLING */
 
-  const progressStyle = document.createElement("style");
+  const style = document.createElement("style");
 
-  progressStyle.textContent = `
+  style.textContent = `
 
-    #advancedProgress .card {
-      margin-bottom: 16px;
+    #advancedProgress {
+      scroll-margin-top: 20px;
     }
 
-    #advancedProgress h2 {
-      margin: 10px 0 15px;
-    }
-
-    #advancedProgress h3 {
-      font-size: 15px;
-      margin: 20px 0 10px;
-    }
-
-    .lp-eyebrow {
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 1px;
+    .progress-eyebrow {
+      font-size: 11px;
+      letter-spacing: 1.2px;
       color: #4ade80;
-      line-height: 1.6;
+      font-weight: 700;
+      margin-bottom: 8px;
     }
 
-    .lp-blue {
-      color: #60a5fa;
+    .progress-overview-card {
+      background: linear-gradient(
+        145deg,#172c25,#1c222b
+      );
+      border-color: #28523b;
     }
 
-    .lp-filter-card {
-      border-top: 3px solid #4ade80 !important;
+    .progress-metric-grid {
+      display: grid;
+      grid-template-columns:
+        repeat(2,minmax(0,1fr));
+      gap: 10px;
+      margin: 15px 0;
     }
 
-    .lp-running-card {
-      border-top: 3px solid #60a5fa !important;
+    .progress-metric {
+      padding: 13px;
+      background: #11161d;
+      border-radius: 11px;
+      min-width: 0;
     }
 
-    .lp-filter-buttons {
+    .progress-metric strong {
+      display: block;
+      font-size: 21px;
+      line-height: 1.3;
+      margin-top: 8px;
+      overflow-wrap: anywhere;
+    }
+
+    .progress-period-options {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
       margin: 15px 0;
     }
 
-    .lp-filter-buttons button {
-      flex: 1 1 auto;
-      font-size: 11px;
+    .progress-period-button {
+      flex: 1;
       padding: 10px 8px;
-      white-space: nowrap;
       margin: 0;
-    }
-
-    .lp-filter-active {
-      background: #4ade80 !important;
-      color: #102419 !important;
-      font-weight: 700;
-    }
-
-    .lp-period-label {
-      background: rgba(74,222,128,.07);
-      border: 1px solid rgba(74,222,128,.20);
-      padding: 14px;
-      border-radius: 12px;
-      margin-top: 14px;
-    }
-
-    .lp-period-label .muted {
+      background: #303844;
+      color: #cbd5e1;
+      border: 1px solid transparent;
+      border-radius: 9px;
       font-size: 12px;
-      margin-top: 6px;
+      white-space: nowrap;
     }
 
-    .lp-metrics {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0,1fr));
+    .progress-period-button.period-active {
+      background: #254735;
+      border-color: #4ade80;
+      color: #86efac;
+    }
+
+    .progress-flex-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
       gap: 10px;
-      margin: 14px 0;
     }
 
-    .lp-metric {
-      background: rgba(148,163,184,.07);
-      border-radius: 11px;
-      padding: 14px 10px;
-      min-width: 0;
-    }
-
-    .lp-metric span {
-      display: block;
-      font-size: 11px;
-      line-height: 1.4;
-      color: var(--muted, #94a3b8);
-      margin-bottom: 8px;
-    }
-
-    .lp-metric strong {
-      display: block;
-      font-size: 20px;
-      line-height: 1.3;
-      font-variant-numeric: tabular-nums;
-      overflow-wrap: anywhere;
-    }
-
-    .lp-chart {
-      display: block;
-      width: 100%;
-      height: auto;
-      margin: 8px 0 12px;
-      overflow: visible;
-    }
-
-    .lp-empty {
-      text-align: center;
-      background: rgba(148,163,184,.05);
-      color: var(--muted, #94a3b8);
-      border: 1px dashed var(--border, #303844);
-      border-radius: 10px;
-      padding: 24px 12px;
-      font-size: 12px;
+    .lifetime-progress-track {
+      height: 8px;
+      background: #303844;
+      border-radius: 20px;
+      overflow: hidden;
       margin: 10px 0;
     }
 
-    .lp-record-row {
-      display: flex;
-      justify-content: space-between;
+    .lifetime-progress-track > div {
+      height: 100%;
+      border-radius: 20px;
+      transition: width .25s ease;
+    }
+
+    .progress-habit {
+      border-top: 1px solid #303844;
+      padding: 16px 0;
+      margin-top: 8px;
+    }
+
+    .progress-habit strong {
+      font-size: 14px;
+    }
+
+    .progress-habit > .muted:last-child {
+      margin-top: 7px;
+    }
+
+    .progress-calendar {
+      display: grid;
       align-items: center;
-      gap: 12px;
-      padding: 13px 0;
-      border-bottom: 1px solid var(--border, #303844);
-      font-size: 13px;
+      gap: 6px;
+      text-align: center;
+      margin: 16px 0;
     }
 
-    .lp-record-row .muted {
-      font-size: 11px;
-      margin-top: 5px;
-    }
-
-    .lp-record-value {
-      text-align: right;
-      color: #4ade80;
-      font-weight: 700;
-      white-space: nowrap;
-    }
-
-    .lp-divider {
-      height: 1px;
-      background: var(--border, #303844);
-      margin: 20px 0;
-    }
-
-    .lp-note {
-      font-size: 11px;
-      line-height: 1.6;
-      margin-top: 12px;
-    }
-
-    .lp-macro {
-      margin: 17px 0;
+    .progress-calendar-label {
+      text-align: left;
       font-size: 12px;
     }
 
-    .lp-progress-bar {
-      height: 7px;
-      border-radius: 20px;
-      background: #303844;
-      overflow: hidden;
-      margin-top: 9px;
+    .progress-calendar-dot {
+      font-size: 17px;
+      font-weight: 700;
+      padding: 5px 0;
     }
 
-    .lp-progress-bar > div {
-      height: 100%;
-      border-radius: 20px;
+    .progress-total-time {
+      background: #19192c;
+      border: 1px solid #4c3d72;
+      border-radius: 12px;
+      padding: 16px;
+      margin-top: 15px;
+    }
+
+    .progress-total-time strong {
+      display: block;
+      color: #a78bfa;
+      font-size: 26px;
+      margin-top: 7px;
+    }
+
+    .progress-chart {
+      display: block;
+      width: 100%;
+      height: auto;
+      margin: 15px 0;
+      overflow: visible;
+    }
+
+    .progress-empty {
+      padding: 28px 10px;
+      color: #94a3b8;
+      font-size: 13px;
+      text-align: center;
+      background: #11161d;
+      border-radius: 10px;
+      margin: 12px 0;
+    }
+
+    .progress-pr-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid #303844;
+      padding: 13px 0;
+      overflow-wrap: anywhere;
+    }
+
+    .progress-pr-row:last-child {
+      border-bottom: 0;
+    }
+
+    .progress-pr-row .small {
+      margin-top: 4px;
+    }
+
+    #advancedProgress input[type="date"] {
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+      font-size: 14px;
     }
 
   `;
 
-  document.head.appendChild(progressStyle);
+  document.head.appendChild(style);
 
-  /* INITIALIZATION */
+  /* MODULE INSTALLATION */
 
-  function installLifetimeProgress() {
-    const progressPage = $("progress");
+  function installProgress() {
+    const progressPage = document.getElementById(
+      "progress"
+    );
 
     if (!progressPage) return;
 
-    let container = $("advancedProgress");
+    if (!document.getElementById(
+      "advancedProgress"
+    )) {
+      const container =
+        document.createElement("div");
 
-    if (!container) {
-      container = document.createElement("div");
       container.id = "advancedProgress";
 
-      const heading = progressPage.querySelector("h1");
+      const heading =
+        progressPage.querySelector("h1");
 
       if (heading) {
         heading.after(container);
@@ -1774,15 +2649,16 @@
 
     const previousRender = render;
 
-    render = function () {
-      previousRender.apply(this, arguments);
+    render = function (...args) {
+      previousRender.apply(this, args);
+
       renderLifetimeProgress();
     };
 
     const previousNavigate = navigate;
 
     navigate = function (page) {
-      previousNavigate.apply(this, arguments);
+      previousNavigate(page);
 
       if (page === "progress") {
         renderLifetimeProgress();
@@ -1792,15 +2668,43 @@
     renderLifetimeProgress();
   }
 
-  /* SHARED FUNCTIONS */
+  /* SHARED REPORTING FUNCTIONS */
 
-  window.renderLifetimeProgress = renderLifetimeProgress;
   window.getProgressRange = getRange;
 
-  window.getFilteredProgressRecords = function (key) {
-    return filterRecords(records(key));
-  };
+  window.getFilteredProgressRecords =
+    filterRecords;
 
-  installLifetimeProgress();
+  window.getLifetimePersonalRecords =
+    personalRecords;
+
+  window.getRoutineAnalytics =
+    routineStats;
+
+  window.getHabitAnalytics =
+    habitStats;
+
+  window.getMobilityAnalytics =
+    mobilityStats;
+
+  window.getStrengthAnalytics =
+    strengthStats;
+
+  window.getRunningAnalytics =
+    runningStats;
+
+  window.getBodyweightAnalytics =
+    weightStats;
+
+  window.getNutritionAnalytics =
+    nutritionStats;
+
+  window.getProgramConsistency =
+    programConsistency;
+
+  window.renderLifetimeProgress =
+    renderLifetimeProgress;
+
+  installProgress();
 
 })();
