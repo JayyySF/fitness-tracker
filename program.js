@@ -1,4 +1,6 @@
 
+/* Fitness Tracker — Training Program V8.2 */
+
 const PROGRAM = {
   1: {
     name: "Upper Body Strength",
@@ -18,7 +20,7 @@ const PROGRAM = {
       ["Squat", 3, 5, 85, 150, true],
       ["Deadlift", 3, 5, 95, 150, true],
       ["Reverse Lunge", 3, 8, 15, 90, false],
-      ["Leg Curl", 3, 12, 40, 60, false],
+      ["Sliding Hamstring Curl", 3, 10, 0, 60, false],
       ["Standing Calf Raise", 3, 15, 0, 60, false],
       ["Plank", 3, 45, 0, 60, false, "sec"]
     ]
@@ -39,8 +41,8 @@ const PROGRAM = {
       ["Goblet Squat", 3, 12, 30, 90, true],
       ["Romanian Deadlift", 3, 10, 65, 120, true],
       ["Bulgarian Split Squat", 3, 10, 15, 90, false],
-      ["Leg Extension", 3, 12, 40, 60, false],
-      ["Leg Curl", 3, 12, 40, 60, false],
+      ["Reverse Nordic Curl", 3, 8, 0, 60, false],
+      ["Sliding Hamstring Curl", 3, 10, 0, 60, false],
       ["Standing Calf Raise", 3, 15, 0, 60, false]
     ]
   },
@@ -73,11 +75,14 @@ const PROGRAM = {
   }
 };
 
+/* PROGRAM DATES */
+
 function trainingWeek(date = today()) {
   const elapsed = Math.floor(
     (Date.parse(date) - Date.parse(data.settings.startDate))
     / 86400000
   );
+
   return Math.max(1, Math.min(12, Math.floor(elapsed / 7) + 1));
 }
 
@@ -89,13 +94,111 @@ function trainingPhase(week) {
   return "Assessment";
 }
 
+/* SET AND REP PRESCRIPTIONS */
+
 function plannedSets(exercise, week) {
   if (week === 4 || week === 8) {
     return Math.max(1, Math.round(exercise[1] * 0.5));
   }
+
   if (week <= 2 && !exercise[5]) return 2;
+
   return exercise[1];
 }
+
+function plannedReps(exercise, week) {
+  const name = exercise[0];
+
+  if (name === "Sliding Hamstring Curl") {
+    if (week === 4 || week === 8) return 8;
+    if (week <= 2) return 10;
+    return 12;
+  }
+
+  if (name === "Reverse Nordic Curl") {
+    if (week === 4 || week === 8) return 6;
+    if (week <= 3) return 8;
+    if (week <= 7) return 10;
+    return 12;
+  }
+
+  return exercise[2];
+}
+
+/* BODYWEIGHT EXERCISE GUIDANCE */
+
+function exerciseGuidance(exercise, week) {
+  const name = exercise[0];
+  const deload = week === 4 || week === 8;
+
+  if (name === "Sliding Hamstring Curl") {
+    const technique =
+      "Lie on your back with your heels on furniture sliders or towels. " +
+      "Raise your hips, pull your heels toward your glutes, " +
+      "then slowly extend your legs.";
+
+    let progression;
+
+    if (deload) {
+      progression =
+        "Use an easy range of motion and keep several reps in reserve.";
+    } else if (week <= 3) {
+      progression =
+        "Use both legs. Focus on keeping your hips elevated " +
+        "and completing controlled repetitions.";
+    } else if (week <= 7) {
+      progression =
+        "Use a 3-second extension and increase your range of motion " +
+        "as tolerated.";
+    } else if (week <= 11) {
+      progression =
+        "Pause briefly with your legs extended. If all reps are easy, " +
+        "try an assisted single-leg variation.";
+    } else {
+      progression =
+        "Repeat a consistent variation and compare control, " +
+        "range of motion and effort with Week 1.";
+    }
+
+    return { technique, progression };
+  }
+
+  if (name === "Reverse Nordic Curl") {
+    const technique =
+      "Kneel on a padded surface with your torso upright. " +
+      "Keep your hips extended and slowly lean backward from your knees. " +
+      "Return upright using your quadriceps.";
+
+    let progression;
+
+    if (deload) {
+      progression =
+        "Use a shallow range of motion and comfortable effort.";
+    } else if (week <= 3) {
+      progression =
+        "Start with a shallow, pain-free range of motion. " +
+        "Use assistance if needed.";
+    } else if (week <= 7) {
+      progression =
+        "Gradually increase your range of motion and use " +
+        "a 3-second lowering phase.";
+    } else if (week <= 11) {
+      progression =
+        "Increase your range of motion only if comfortable. " +
+        "Add a brief pause before returning upright.";
+    } else {
+      progression =
+        "Compare your controlled range of motion and effort " +
+        "with Week 1.";
+    }
+
+    return { technique, progression };
+  }
+
+  return null;
+}
+
+/* WEIGHT RECOMMENDATIONS */
 
 function recommendedWeight(exercise, week, day) {
   const [name, sets, reps, startingWeight] = exercise;
@@ -154,6 +257,8 @@ function recommendedWeight(exercise, week, day) {
   return Math.round(weight / 2.5) * 2.5;
 }
 
+/* RUNNING PRESCRIPTIONS */
+
 function intervalPlan(week) {
   if (week === 4 || week === 8) {
     return "40 minutes easy at conversational effort.";
@@ -174,6 +279,8 @@ function intervalPlan(week) {
   return "40-minute controlled run. Compare pace, heart rate and effort with Week 1.";
 }
 
+/* GUIDED WORKOUT STATE */
+
 let selectedProgramDay = new Date().getDay();
 
 function selectProgramDay(day) {
@@ -189,6 +296,8 @@ function guidedSetCount(name, day) {
     s.programDay === day
   ).length;
 }
+
+/* SAVE GUIDED SET */
 
 function saveGuidedSet(index) {
   const workout = PROGRAM[selectedProgramDay];
@@ -241,8 +350,11 @@ function saveGuidedSet(index) {
   renderGuidedWorkout();
 }
 
+/* GUIDED WORKOUT INTERFACE */
+
 function renderGuidedWorkout() {
   const container = $("guidedWorkout");
+
   if (!container) return;
 
   const week = trainingWeek();
@@ -270,12 +382,15 @@ function renderGuidedWorkout() {
     : 0;
 
   const exerciseCards = workout.exercises.map((exercise, i) => {
-    const [name, sets, reps, initialWeight, rest] = exercise;
+    const [name, sets, baseReps, initialWeight, rest] = exercise;
+
+    const reps = plannedReps(exercise, week);
     const targetSets = plannedSets(exercise, week);
     const completed = guidedSetCount(name, day);
     const finished = completed >= targetSets;
     const weight = recommendedWeight(exercise, week, day);
     const unit = exercise[6] || "reps";
+    const guidance = exerciseGuidance(exercise, week);
 
     const latest = [...data.sets].reverse().find(s =>
       s.exercise === name &&
@@ -300,6 +415,7 @@ function renderGuidedWorkout() {
 
     return `
       <div class="guided-exercise ${finished ? "finished" : ""}">
+
         <div class="row">
           <strong>${i + 1}. ${name}</strong>
           ${finished ? '<span class="green">✓</span>' : ""}
@@ -310,22 +426,52 @@ function renderGuidedWorkout() {
           · ${rest}s rest
         </p>
 
+        ${guidance ? `
+          <details class="exercise-guidance">
+            <summary>Technique & progression</summary>
+
+            <p>${guidance.technique}</p>
+
+            <strong class="green">
+              Week ${week} focus
+            </strong>
+
+            <p>${guidance.progression}</p>
+
+            <p class="muted">
+              Keep movements controlled and stop if you
+              experience sharp or persistent joint pain.
+            </p>
+          </details>
+        ` : ""}
+
         <div class="set-dots">${dots}</div>
 
         <p class="muted">
           Suggested: ${weight ? weight + " lb" : "Bodyweight"}
+
           ${previous
-            ? "<br>Previous: " + previous.weight +
-              " lb × " + previous.reps
+            ? "<br>Previous: " +
+              (previous.weight
+                ? previous.weight + " lb"
+                : "Bodyweight") +
+              " × " + previous.reps
             : ""}
         </p>
 
         ${finished ? `
           <div class="green">Exercise complete</div>
         ` : `
+
           <div class="grid">
+
             <div>
-              <label>Weight (lb)</label>
+              <label>
+                ${initialWeight === 0
+                  ? "Added weight (lb)"
+                  : "Weight (lb)"}
+              </label>
+
               <input
                 id="guidedWeight${i}"
                 type="number"
@@ -333,17 +479,23 @@ function renderGuidedWorkout() {
                 step="0.5"
                 value="${latest?.weight ?? weight}">
             </div>
+
             <div>
-              <label>${unit === "sec" ? "Seconds" : "Reps"}</label>
+              <label>
+                ${unit === "sec" ? "Seconds" : "Reps"}
+              </label>
+
               <input
                 id="guidedReps${i}"
                 type="number"
                 min="1"
                 value="${latest?.reps ?? reps}">
             </div>
+
           </div>
 
           <label>Reps in reserve / effort</label>
+
           <select id="guidedRir${i}">
             <option value="0">0 - Maximum effort</option>
             <option value="1">1 - Very hard</option>
@@ -356,13 +508,16 @@ function renderGuidedWorkout() {
             onclick="saveGuidedSet(${i})">
             Complete Set ${completed + 1} of ${targetSets}
           </button>
+
         `}
+
       </div>
     `;
   }).join("");
 
   container.innerHTML = `
     <div class="card">
+
       <div class="muted">
         WEEK ${week} · ${trainingPhase(week).toUpperCase()}
       </div>
@@ -370,6 +525,7 @@ function renderGuidedWorkout() {
       <h2 style="margin-top:10px">Guided Workout</h2>
 
       <label>Training day</label>
+
       <select onchange="selectProgramDay(this.value)">
         ${[1,2,3,4,5,6,0].map(d => `
           <option value="${d}" ${d === day ? "selected" : ""}>
@@ -401,12 +557,24 @@ function renderGuidedWorkout() {
 
       ${day === 3 ? `
         <div class="run-prescription">
-          <strong>Treadmill intervals</strong>
+
+          <strong>
+            ${week === 4 || week === 8
+              ? "Deload — Easy Run"
+              : week === 12
+                ? "Assessment Run"
+                : "Treadmill Intervals"}
+          </strong>
+
           <p>${intervalPlan(week)}</p>
-          <p class="muted">
-            Hard intervals should feel challenging but controlled,
-            not like an all-out sprint.
-          </p>
+
+          ${week !== 4 && week !== 8 && week !== 12 ? `
+            <p class="muted">
+              Hard intervals should feel challenging but controlled,
+              not like an all-out sprint.
+            </p>
+          ` : ""}
+
         </div>
       ` : ""}
 
@@ -414,14 +582,32 @@ function renderGuidedWorkout() {
 
       ${workout.run && day !== 3 ? `
         <div class="run-prescription">
-          <strong>Cardio / Activity</strong>
+          <strong>
+            ${day === 1 || day === 5
+              ? "Easy Run"
+              : day === 6
+                ? "Zone 2 Endurance Run"
+                : "Optional Recovery Activity"}
+          </strong>
+
           <p>${workout.run}</p>
+        </div>
+      ` : ""}
+
+      ${!workout.run ? `
+        <div class="no-run-prescription">
+          <strong>No running scheduled</strong>
+          <p class="muted">
+            Focus on today's strength workout and recovery.
+          </p>
         </div>
       ` : ""}
 
       <p class="muted">
         Dumbbell weights are per hand.
         Machine weights are estimates.
+        Bodyweight exercises use 0 lb unless additional
+        resistance is intentionally added.
         Adjust all suggested weights to your equipment and ability.
         Warm up before working sets.
       </p>
@@ -430,17 +616,21 @@ function renderGuidedWorkout() {
         onclick="document.getElementById('runType').scrollIntoView({behavior:'smooth'})">
         Go to Run Logger
       </button>
+
     </div>
   `;
 
   updateGuidedTimer();
 }
 
+/* REST TIMER */
+
 let guidedRestEnd = 0;
 let guidedRestInterval;
 
 function updateGuidedTimer() {
   const display = $("guidedTimer");
+
   if (!display) return;
 
   const remaining = Math.max(
@@ -474,15 +664,19 @@ startTimer = function(seconds) {
 
   guidedRestInterval = setInterval(() => {
     updateGuidedTimer();
+
     if (Date.now() >= guidedRestEnd) {
       clearInterval(guidedRestInterval);
     }
   }, 250);
 };
 
+/* GUIDED WORKOUT STYLING */
+
 const guidedStyle = document.createElement("style");
 
 guidedStyle.textContent = `
+
   .guided-exercise {
     padding: 18px 0;
     border-top: 1px solid var(--border);
@@ -532,20 +726,65 @@ guidedStyle.textContent = `
   }
 
   .run-prescription {
-    background: #172c25;
-    border: 1px solid #28523b;
+    background: rgba(96, 165, 250, 0.09);
+    border: 1px solid rgba(96, 165, 250, 0.30);
     padding: 15px;
     border-radius: 12px;
     margin: 15px 0;
   }
+
+  .run-prescription strong {
+    color: #60a5fa;
+  }
+
+  .run-prescription p:last-child {
+    margin-bottom: 0;
+  }
+
+  .no-run-prescription {
+    background: rgba(148, 163, 184, 0.06);
+    border: 1px solid var(--border);
+    padding: 15px;
+    border-radius: 12px;
+    margin: 15px 0;
+  }
+
+  .no-run-prescription p {
+    margin-bottom: 0;
+  }
+
+  .exercise-guidance {
+    background: rgba(74, 222, 128, 0.05);
+    border: 1px solid rgba(74, 222, 128, 0.18);
+    border-radius: 10px;
+    padding: 12px;
+    margin: 12px 0;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+
+  .exercise-guidance summary {
+    color: #4ade80;
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  .exercise-guidance p:last-child {
+    margin-bottom: 0;
+  }
+
 `;
 
 document.head.appendChild(guidedStyle);
 
+/* INITIALIZE GUIDED WORKOUT */
+
 const guidedContainer = document.createElement("div");
+
 guidedContainer.id = "guidedWorkout";
 
 const trainingPage = $("train");
+
 trainingPage.querySelector("h1").after(guidedContainer);
 
 const originalNavigate = navigate;
