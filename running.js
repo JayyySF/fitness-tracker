@@ -1,378 +1,364 @@
 
-/* Fitness Tracker V4.1 — Treadmill Coach */
+/* Fitness Tracker — Guided Running Coach V8.2 */
 
-(() => {
+(function () {
   "use strict";
 
-  const runState = {
-    stages: [],
-    index: 0,
-    remaining: 0,
-    elapsed: 0,
-    distance: 0,
-    running: false,
-    started: false,
-    finished: false,
-    lastTick: 0,
-    type: "Intervals",
-    week: 1,
-    date: null,
-    speedOffset: 0,
-    stageLogs: [],
-    stageElapsed: 0,
-    stageDistance: 0
-  };
-
+  let runState = null;
+  let timer = null;
   let wakeLock = null;
   let audioContext = null;
-  let soundEnabled = true;
-  let timerInterval = null;
 
-  const fmtTime = seconds => {
-    seconds = Math.max(0, Math.ceil(seconds));
-    return Math.floor(seconds / 60) + ":" +
-      String(seconds % 60).padStart(2, "0");
+  const RUN_TYPES = {
+    easy: "Easy Run",
+    intervals: "Treadmill Intervals",
+    zone2: "Zone 2 Endurance Run",
+    tempo: "Tempo Run"
   };
 
-  const round = (n, decimals = 2) =>
-    Number(n.toFixed(decimals));
-
-  function stage(name, minutes, speed, incline, effort) {
+  function stage(name, minutes, speed, incline, intensity) {
     return {
       name,
-      duration: minutes * 60,
+      seconds: minutes * 60,
       speed,
       incline,
-      effort
+      intensity
     };
   }
 
+  /* RUN PRESCRIPTIONS */
+
   function buildRun(type, week) {
-    const stages = [];
-    const deload = week === 4 || week === 8;
-
-    if (type === "Easy Run") {
+    if (type === "easy") {
       return [
-        stage("Warm-up", 3, 3.5, 0, "Easy walking"),
-        stage("Easy run", 10, 5.5, 1, "Conversational"),
-        stage("Cooldown", 2, 3.5, 0, "Easy walking")
+        stage("Warm-up Walk", 3, 3.5, 0, "warmup"),
+        stage("Easy Run", 10, 5.5, 1, "easy"),
+        stage("Cooldown Walk", 2, 3.5, 0, "cooldown")
       ];
     }
 
-    if (type === "Zone 2") {
+    if (type === "zone2") {
       return [
-        stage("Warm-up", 5, 3.5, 0, "Easy walking"),
-        stage("Zone 2", 30, 5.5, 1, "Conversational"),
-        stage("Cooldown", 5, 3.5, 0, "Easy walking")
+        stage("Warm-up Walk", 5, 3.5, 0, "warmup"),
+        stage("Zone 2 Run", 30, 5.5, 1, "easy"),
+        stage("Cooldown Walk", 5, 3.5, 0, "cooldown")
       ];
     }
 
-    if (type === "Tempo") {
+    if (type === "tempo") {
       return [
-        stage("Warm-up", 8, 4.5, 0, "Comfortable"),
-        stage("Tempo run", 20, 6.5, 1, "Controlled effort"),
-        stage("Easy run", 7, 5, 1, "Conversational"),
-        stage("Cooldown", 5, 3.5, 0, "Easy walking")
+        stage("Warm-up Jog", 8, 5.0, 1, "warmup"),
+        stage("Tempo Run", 20, 6.5, 1, "hard"),
+        stage("Easy Jog", 7, 5.0, 1, "easy"),
+        stage("Cooldown Walk", 5, 3.5, 0, "cooldown")
       ];
     }
 
-    if (deload || week === 12) {
+    if (week === 4 || week === 8 || week === 12) {
       return [
-        stage("Warm-up", 5, 3.5, 0, "Easy walking"),
-        stage("Controlled run", 30, 5.5, 1, "Conversational"),
-        stage("Cooldown", 5, 3.5, 0, "Easy walking")
+        stage("Warm-up Walk", 5, 3.5, 0, "warmup"),
+        stage(
+          week === 12 ? "Controlled Assessment" : "Deload Run",
+          30, 5.5, 1, "easy"
+        ),
+        stage("Cooldown Walk", 5, 3.5, 0, "cooldown")
       ];
     }
 
-    let rounds = 6;
-    let hardMinutes = 2;
-    let easyMinutes = 2;
-    let hardSpeed = 7.5;
+    const rounds = week <= 7 ? 6 : 4;
+    const hardMinutes = week <= 3 ? 2 : week <= 7 ? 3 : 4;
+    const easyMinutes = week <= 3 ? 2 : week <= 7 ? 1 : 2;
 
-    if (week >= 5 && week <= 7) {
-      hardMinutes = 3;
-      easyMinutes = 1;
-    }
-
-    if (week >= 9 && week <= 11) {
-      rounds = 4;
-      hardMinutes = 4;
-      easyMinutes = 2;
-    }
-
-    stages.push(
-      stage("Warm-up", 4, 3.5, 0, "Easy walking"),
-      stage("Warm-up jog", 4, 5, 1, "Comfortable")
-    );
+    const stages = [
+      stage("Warm-up Walk", 4, 3.5, 0, "warmup"),
+      stage("Warm-up Jog", 4, 5.0, 1, "warmup")
+    ];
 
     for (let i = 1; i <= rounds; i++) {
       stages.push(
         stage(
-          "Hard run " + i + " of " + rounds,
-          hardMinutes,
-          hardSpeed,
-          1,
-          "Challenging, not all-out"
-        ),
+          `Interval ${i} of ${rounds}`,
+          hardMinutes, 7.5, 1, "hard"
+        )
+      );
+
+      stages.push(
         stage(
-          "Recovery " + i + " of " + rounds,
-          easyMinutes,
-          4.5,
-          0,
-          "Recover your breathing"
+          `Recovery ${i} of ${rounds}`,
+          easyMinutes, 4.5, 0, "easy"
         )
       );
     }
 
     stages.push(
-      stage("Easy jog", 4, 4.5, 0, "Comfortable"),
-      stage("Cooldown", 4, 3.5, 0, "Easy walking")
+      stage("Cooldown Jog", 4, 5.0, 0, "cooldown"),
+      stage("Cooldown Walk", 4, 3.5, 0, "cooldown")
     );
 
     return stages;
   }
 
-  function defaultRunType() {
-    const day = new Date().getDay();
+  /* SCHEDULE INTEGRATION */
 
-    if (day === 3) return "Intervals";
-    if (day === 6) return "Zone 2";
-
-    return "Easy Run";
-  }
-
-  function prepareRun(type) {
-    if (
-      runState.started &&
-      !runState.finished &&
-      !confirm("Discard the current run?")
-    ) {
-      $("coachRunType").value = runState.type;
-      return;
+  function currentProgramStatus() {
+    if (typeof window.programStatus === "function") {
+      return window.programStatus();
     }
 
-    stopClock();
-    releaseWakeLock();
+    const date = today();
+    const start = data.settings.startDate;
 
-    const week = trainingWeek();
-    const stages = buildRun(type, week);
+    const elapsed = Math.floor(
+      (Date.parse(date) - Date.parse(start)) / 86400000
+    );
 
-    Object.assign(runState, {
-      stages,
-      index: 0,
-      remaining: stages[0].duration,
-      elapsed: 0,
-      distance: 0,
-      running: false,
-      started: false,
-      finished: false,
-      lastTick: 0,
-      type,
-      week,
-      date: null,
-      speedOffset: 0,
-      stageLogs: [],
-      stageElapsed: 0,
-      stageDistance: 0
-    });
+    return {
+      active: elapsed >= 0 && elapsed < 84,
+      before: elapsed < 0,
+      finished: elapsed >= 84,
+      week: Math.max(
+        1,
+        Math.min(12, Math.floor(elapsed / 7) + 1)
+      )
+    };
+  }
 
-    $("coachRunType").value = type;
-    $("coachSummary").innerHTML = "";
-    $("coachSummary").style.display = "none";
+  function scheduledRun() {
+    const status = currentProgramStatus();
 
-    renderCoach();
+    if (!status.active) return null;
+
+    const day = new Date().getDay();
+
+    if (typeof window.runPrescription === "function") {
+      return window.runPrescription(day, status.week);
+    }
+
+    if (day === 1 || day === 5) {
+      return { type: "easy", name: "Easy Run", minutes: 15 };
+    }
+
+    if (day === 3) {
+      return {
+        type: "intervals",
+        name: "Treadmill Intervals",
+        minutes: 40
+      };
+    }
+
+    if (day === 6) {
+      return {
+        type: "zone2",
+        name: "Zone 2 Endurance Run",
+        minutes: 40
+      };
+    }
+
+    return null;
+  }
+
+  function defaultRunType() {
+    return scheduledRun()?.type || "easy";
+  }
+
+  function runName(type, week) {
+    if (type === "intervals") {
+      if (week === 4 || week === 8) {
+        return "Deload — Easy Run";
+      }
+
+      if (week === 12) {
+        return "Controlled Assessment Run";
+      }
+    }
+
+    return RUN_TYPES[type] || "Custom Run";
+  }
+
+  /* FORMATTING */
+
+  function formatTime(seconds) {
+    seconds = Math.max(0, Math.ceil(seconds));
+
+    const minutes = String(
+      Math.floor(seconds / 60)
+    ).padStart(2, "0");
+
+    const remaining = String(
+      seconds % 60
+    ).padStart(2, "0");
+
+    return `${minutes}:${remaining}`;
   }
 
   function currentStage() {
-    return runState.stages[runState.index];
+    return runState?.stages[runState.index];
   }
 
   function currentSpeed() {
+    if (!currentStage()) return 0;
+
     return Math.max(
       0,
-      Math.min(12, currentStage().speed + runState.speedOffset)
+      Math.round(
+        (currentStage().speed + runState.speedOffset) * 10
+      ) / 10
     );
   }
 
-  async function requestWakeLock() {
-    try {
-      if (
-        "wakeLock" in navigator &&
-        document.visibilityState === "visible"
-      ) {
-        const lock = await navigator.wakeLock.request("screen");
+  /* AUDIO AND SCREEN WAKE LOCK */
 
-        if (!runState.running) {
-          await lock.release();
-          return;
-        }
-
-        wakeLock = lock;
-      }
-    } catch (error) {
-      // Continue normally if unavailable.
-    }
-  }
-
-  function releaseWakeLock() {
-    if (wakeLock) {
-      wakeLock.release().catch(() => {});
-      wakeLock = null;
-    }
-  }
-
-  function initializeAudio() {
+  function enableAudio() {
     try {
       const AudioClass =
         window.AudioContext || window.webkitAudioContext;
 
-      if (!audioContext && AudioClass) {
+      if (!AudioClass) return;
+
+      if (!audioContext) {
         audioContext = new AudioClass();
       }
 
-      if (audioContext?.state === "suspended") {
+      if (audioContext.state === "suspended") {
         audioContext.resume().catch(() => {});
       }
-    } catch (error) {}
+    } catch (_) {}
   }
 
-  function playCue(finished = false) {
-    if (!soundEnabled) return;
-
+  function playCue() {
     try {
+      if (audioContext &&
+          audioContext.state === "running") {
+
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+
+        oscillator.connect(gain);
+        gain.connect(audioContext.destination);
+
+        oscillator.frequency.value = 850;
+        gain.gain.value = 0.12;
+
+        oscillator.start();
+        oscillator.stop(audioContext.currentTime + 0.2);
+      }
+
       if (navigator.vibrate) {
-        navigator.vibrate(
-          finished ? [150, 100, 150] : 150
-        );
+        navigator.vibrate([150, 80, 150]);
       }
-
-      if (!audioContext) return;
-
-      const oscillator = audioContext.createOscillator();
-      const gain = audioContext.createGain();
-
-      oscillator.connect(gain);
-      gain.connect(audioContext.destination);
-
-      oscillator.frequency.value = finished ? 880 : 660;
-
-      const now = audioContext.currentTime;
-
-      gain.gain.setValueAtTime(0.12, now);
-      gain.gain.exponentialRampToValueAtTime(
-        0.001, now + 0.3
-      );
-
-      oscillator.start(now);
-      oscillator.stop(now + 0.3);
-    } catch (error) {}
+    } catch (_) {}
   }
 
-  function toggleSound() {
-    soundEnabled = !soundEnabled;
+  async function acquireWakeLock() {
+    try {
+      if (
+        navigator.wakeLock &&
+        !document.hidden &&
+        runState?.running
+      ) {
+        const lock = await navigator.wakeLock.request("screen");
 
-    $("coachSound").textContent =
-      soundEnabled ? "Sound: On" : "Sound: Off";
-
-    if (soundEnabled) initializeAudio();
+        if (runState?.running) {
+          wakeLock = lock;
+        } else {
+          await lock.release();
+        }
+      }
+    } catch (_) {}
   }
 
-  function stopClock() {
-    clearInterval(timerInterval);
-    timerInterval = null;
-    runState.running = false;
-  }
+  async function releaseWakeLock() {
+    const lock = wakeLock;
+    wakeLock = null;
 
-  function toggleRun() {
-    if (runState.finished) return;
-
-    if (runState.running) {
-      tickRun();
-
-      if (runState.finished) return;
-
-      stopClock();
-      releaseWakeLock();
-      renderCoach();
-      return;
+    if (lock) {
+      try {
+        await lock.release();
+      } catch (_) {}
     }
+  }
 
-    initializeAudio();
+  /* PREPARE RUN */
 
-    if (!runState.started) {
-      runState.date = today();
-    }
+  function prepareRun(type = defaultRunType()) {
+    if (!RUN_TYPES[type]) type = "easy";
 
-    runState.started = true;
-    runState.running = true;
-    runState.lastTick = Date.now();
+    clearInterval(timer);
+    releaseWakeLock();
 
-    requestWakeLock();
+    const status = currentProgramStatus();
+    const week = status.before ? 1 : status.week;
+    const stages = buildRun(type, week);
 
-    clearInterval(timerInterval);
-    timerInterval = setInterval(tickRun, 200);
+    runState = {
+      type,
+      week,
+      date: today(),
+      official: status.active,
+      stages,
+      index: 0,
+      remaining: stages[0].seconds,
+      elapsed: 0,
+      distance: 0,
+      stageElapsed: 0,
+      stageDistance: 0,
+      speedOffset: 0,
+      stageLogs: [],
+      started: false,
+      running: false,
+      finished: false,
+      lastTick: 0
+    };
 
     renderCoach();
   }
 
-  function tickRun() {
-    if (!runState.running) return;
-
-    const now = Date.now();
-
-    let delta = Math.max(
-      0,
-      (now - runState.lastTick) / 1000
-    );
-
-    runState.lastTick = now;
-
-    // Pause if the browser was suspended.
-    if (delta > 5) {
-      stopClock();
-      releaseWakeLock();
-      renderCoach();
-      notify("Timer paused after interruption");
+  window.loadScheduledRun = function (type) {
+    if (runState?.started && !runState.finished) {
+      notify("Your current run is already in progress.");
       return;
     }
 
-    while (delta > 0 && !runState.finished) {
-      const used = Math.min(
-        delta,
-        runState.remaining
-      );
-
-      const miles = currentSpeed() * used / 3600;
-
-      runState.remaining -= used;
-      runState.elapsed += used;
-      runState.distance += miles;
-      runState.stageElapsed += used;
-      runState.stageDistance += miles;
-
-      delta -= used;
-
-      if (runState.remaining <= 0.001) {
-        advanceStage(false);
-      }
+    if (runState?.finished) {
+      notify("Save or discard your current run first.");
+      return;
     }
 
-    renderCoach();
-  }
+    prepareRun(type || defaultRunType());
+  };
 
-  function recordStage(skipped, action = null) {
+  window.changeCoachRunType = function (type) {
+    if (runState?.started) return;
+
+    prepareRun(type);
+  };
+
+  /* STAGE LOGGING */
+
+  function recordStage(skipped, action) {
+    const s = currentStage();
+
+    if (!s) return;
+
     runState.stageLogs.push({
       stageIndex: runState.index,
-      name: currentStage().name,
-      plannedSeconds: currentStage().duration,
-      actualSeconds: round(runState.stageElapsed, 1),
-      estimatedMiles: round(runState.stageDistance, 3),
-      skipped,
+      name: s.name,
+      plannedSeconds: s.seconds,
+      actualSeconds: Math.round(runState.stageElapsed),
+      estimatedMiles: Number(
+        runState.stageDistance.toFixed(4)
+      ),
+      skipped: Boolean(skipped),
       action: action || (skipped ? "skipped" : "completed")
     });
+  }
 
+  function resetStage() {
+    runState.remaining = currentStage().seconds;
     runState.stageElapsed = 0;
     runState.stageDistance = 0;
+    runState.speedOffset = 0;
+    runState.lastTick = Date.now();
   }
 
   function advanceStage(skipped = false) {
@@ -384,800 +370,988 @@
     }
 
     runState.index++;
-    runState.remaining = currentStage().duration;
-    runState.speedOffset = 0;
-
+    resetStage();
     playCue();
     renderCoach();
   }
 
-  function skipStage() {
-    if (!runState.started || runState.finished) return;
+  /* TIMER */
 
-    const originalIndex = runState.index;
+  function tick() {
+    if (!runState?.running) return;
 
-    if (runState.running) tickRun();
+    const now = Date.now();
 
-    if (
-      !runState.finished &&
-      runState.index === originalIndex
-    ) {
-      advanceStage(true);
+    const delta = Math.max(
+      0,
+      (now - runState.lastTick) / 1000
+    );
+
+    runState.lastTick = now;
+
+    if (delta > 5) {
+      pauseRun(false);
+      notify("Run paused while the app was inactive.");
+      return;
     }
+
+    let remainingDelta = delta;
+
+    while (
+      remainingDelta > 0 &&
+      runState.running &&
+      !runState.finished
+    ) {
+      const elapsed = Math.min(
+        remainingDelta,
+        runState.remaining
+      );
+
+      const miles =
+        currentSpeed() * elapsed / 3600;
+
+      runState.remaining -= elapsed;
+      runState.elapsed += elapsed;
+      runState.stageElapsed += elapsed;
+      runState.distance += miles;
+      runState.stageDistance += miles;
+
+      remainingDelta -= elapsed;
+
+      if (runState.remaining <= 0.001) {
+        runState.remaining = 0;
+        advanceStage(false);
+      }
+    }
+
+    updateTimerDisplay();
   }
 
-  // NEW: Return to the previous stage.
-  // Preserve accumulated workout time and distance.
+  function pauseRun(update = true) {
+    if (!runState?.running) return;
 
-  function previousStage() {
-    if (!runState.started) return;
+    if (update) tick();
 
-    if (runState.finished) {
-      returnToLastStage();
+    runState.running = false;
+
+    clearInterval(timer);
+    releaseWakeLock();
+    renderCoach();
+  }
+
+  window.toggleCoachTimer = function () {
+    if (!runState || runState.finished) return;
+
+    if (runState.running) {
+      pauseRun();
       return;
     }
 
-    if (runState.running) tickRun();
+    enableAudio();
+
+    if (!runState.started) {
+      runState.started = true;
+      runState.date = today();
+      runState.official = currentProgramStatus().active;
+    }
+
+    runState.running = true;
+    runState.lastTick = Date.now();
+
+    clearInterval(timer);
+    timer = setInterval(tick, 200);
+
+    acquireWakeLock();
+    renderCoach();
+  };
+
+  /* SPEED ADJUSTMENT */
+
+  window.adjustCoachSpeed = function (amount) {
+    if (!runState || runState.finished) return;
+
+    if (runState.running) tick();
+
+    if (runState.finished) return;
+
+    const newSpeed = Math.max(
+      0,
+      Math.min(15, currentSpeed() + Number(amount))
+    );
+
+    runState.speedOffset = Number(
+      (newSpeed - currentStage().speed).toFixed(1)
+    );
+
+    renderCoach();
+  };
+
+  /* PREVIOUS AND NEXT STAGES */
+
+  window.skipCoachStage = function () {
+    if (!runState?.started || runState.finished) return;
+
+    const previousIndex = runState.index;
+
+    if (runState.running) tick();
+
+    if (
+      runState.finished ||
+      previousIndex !== runState.index
+    ) return;
+
+    advanceStage(true);
+  };
+
+  window.previousCoachStage = function () {
+    if (!runState?.started) return;
 
     if (runState.finished) {
-      returnToLastStage();
+      runState.finished = false;
+      runState.running = false;
+
+      resetStage();
+
+      $("coachSummary").hidden = true;
+
+      renderCoach();
+
+      notify("Returned to the final stage.");
       return;
     }
 
-    if (runState.index === 0) return;
+    if (runState.running) tick();
+
+    if (runState.finished || runState.index === 0) return;
 
     if (runState.stageElapsed > 0) {
-      recordStage(true, "went_back");
+      recordStage(false, "went_back");
     }
 
     runState.index--;
-    runState.remaining = currentStage().duration;
-    runState.speedOffset = 0;
-    runState.stageElapsed = 0;
-    runState.stageDistance = 0;
-    runState.lastTick = Date.now();
+    resetStage();
+    playCue();
+    renderCoach();
+  };
+
+  /* FINISH RUN */
+
+  function finishRun() {
+    runState.running = false;
+    runState.finished = true;
+
+    clearInterval(timer);
+    releaseWakeLock();
 
     playCue();
     renderCoach();
+    renderSummary();
   }
 
-  // NEW: Recover from accidentally skipping
-  // the final stage or finishing early.
+  window.finishCoachEarly = function () {
+    if (!runState?.started || runState.finished) return;
 
-  function returnToLastStage() {
-    if (!runState.finished) return;
+    if (!confirm("Finish this run and review your results?")) {
+      return;
+    }
 
-    stopClock();
-
-    runState.finished = false;
-    runState.remaining = currentStage().duration;
-    runState.speedOffset = 0;
-    runState.stageElapsed = 0;
-    runState.stageDistance = 0;
-    runState.lastTick = Date.now();
-
-    $("coachSummary").innerHTML = "";
-    $("coachSummary").style.display = "none";
-
-    renderCoach();
-
-    $("runningCoach").scrollIntoView({
-      behavior: "smooth",
-      block: "start"
-    });
-
-    notify("Stage restored. Tap Resume to continue.");
-  }
-
-  function adjustSpeed(amount) {
-    if (runState.finished) return;
-
-    if (runState.running) tickRun();
+    if (runState.running) tick();
 
     if (runState.finished) return;
 
-    const speed = Math.max(
-      0,
-      Math.min(12, currentSpeed() + amount)
-    );
-
-    runState.speedOffset = round(
-      speed - currentStage().speed, 1
-    );
-
-    renderCoach();
-  }
-
-  function endRunEarly() {
-    if (!runState.started || runState.finished) return;
-
-    if (!confirm("Finish and review your run so far?")) return;
-
-    if (runState.running) tickRun();
-
-    if (runState.finished) return;
-
-    recordStage(true, "finished_early");
+    recordStage(false, "finished_early");
     finishRun();
-  }
+  };
 
-  function finishRun() {
-    stopClock();
+  window.resetCoachRun = function () {
+    if (runState?.started) {
+      if (!confirm("Discard this unsaved run?")) return;
+    }
 
-    runState.finished = true;
+    prepareRun(defaultRunType());
+  };
 
-    releaseWakeLock();
-    playCue(true);
-    renderCoach();
-    showRunSummary();
-  }
+  /* SAVE RUN */
 
-  function showRunSummary() {
+  window.saveCoachedRun = function () {
+    if (!runState?.finished) return;
+
+    const minutes = Number($("coachActualMinutes").value);
+    const miles = Number($("coachActualMiles").value);
+    const hrValue = $("coachActualHR").value;
+    const heartRate = hrValue === "" ? null : Number(hrValue);
+    const rpe = Number($("coachRPE").value);
+    const notes = $("coachNotes").value.trim();
+
+    if (
+      $("coachActualMinutes").value === "" ||
+      $("coachActualMiles").value === "" ||
+      !Number.isFinite(minutes) ||
+      !Number.isFinite(miles) ||
+      minutes <= 0 ||
+      miles < 0
+    ) {
+      return notify("Enter valid duration and distance.");
+    }
+
+    if (
+      heartRate !== null &&
+      (!Number.isFinite(heartRate) || heartRate <= 0)
+    ) {
+      return notify("Enter a valid heart rate.");
+    }
+
+    const plannedSeconds = runState.stages.reduce(
+      (sum, s) => sum + s.seconds, 0
+    );
+
+    const official =
+      typeof window.isProgramDate === "function"
+        ? window.isProgramDate(runState.date)
+        : runState.official;
+
+    const entry = {
+      date: runState.date,
+      time: new Date().toISOString(),
+      type: runState.type,
+      minutes,
+      miles,
+      heartRate,
+      rpe,
+      notes,
+      guided: true,
+      officialProgram: official,
+      programWeek: official ? runState.week : null,
+      estimatedMiles: Number(runState.distance.toFixed(3)),
+      timerSeconds: Math.round(runState.elapsed),
+      plannedSeconds,
+      stages: [...runState.stageLogs]
+    };
+
+    data.runs.push(entry);
+
+    if (save() === false) {
+      data.runs.pop();
+      return;
+    }
+
+    prepareRun(defaultRunType());
+    render();
+
+    if (typeof window.renderSchedule === "function") {
+      window.renderSchedule();
+    }
+
+    notify("Run saved successfully.");
+  };
+
+  /* RUN SUMMARY */
+
+  function renderSummary() {
     const summary = $("coachSummary");
 
-    summary.style.display = "block";
+    if (!summary || !runState.finished) return;
+
+    summary.hidden = false;
 
     summary.innerHTML = `
+      <div class="coach-divider"></div>
+
       <h2>Run Summary</h2>
 
-      <div class="grid">
+      <div class="coach-metrics">
+
         <div>
-          <div class="muted">Active time</div>
-          <div class="stat green">
-            ${fmtTime(runState.elapsed)}
-          </div>
+          <span>Timer duration</span>
+          <strong>${formatTime(runState.elapsed)}</strong>
         </div>
 
         <div>
-          <div class="muted">Estimated distance</div>
-          <div class="stat green">
-            ${runState.distance.toFixed(2)} mi
-          </div>
+          <span>Estimated distance</span>
+          <strong>${runState.distance.toFixed(2)} mi</strong>
         </div>
+
       </div>
 
       <p class="muted">
-        Estimated distance is based on your selected
-        speeds. Enter the actual treadmill readings
-        below for accurate tracking.
+        Confirm your actual treadmill results before saving.
+        Distance calculated by this coach is only an estimate.
       </p>
 
       <label>Actual duration (minutes)</label>
       <input id="coachActualMinutes"
-        type="number" min="0.1" step="0.1"
-        value="${round(runState.elapsed / 60, 1)}">
+        type="number" min="0.1" step="0.01"
+        value="${(runState.elapsed / 60).toFixed(2)}">
 
       <label>Actual distance (miles)</label>
       <input id="coachActualMiles"
-        type="number" min="0.01" step="0.01"
+        type="number" min="0" step="0.01"
         value="${runState.distance.toFixed(2)}">
 
       <label>Average heart rate (optional)</label>
       <input id="coachActualHR"
-        type="number" min="1" max="250"
-        placeholder="Leave blank if unknown">
+        type="number" min="1"
+        placeholder="BPM">
 
-      <label>Overall effort</label>
+      <label>Perceived effort (RPE)</label>
       <select id="coachRPE">
-        <option value="1">1 - Extremely easy</option>
-        <option value="2">2 - Very easy</option>
-        <option value="3">3 - Easy</option>
-        <option value="4">4 - Comfortable</option>
-        <option value="5" selected>5 - Moderate</option>
-        <option value="6">6 - Challenging</option>
-        <option value="7">7 - Hard</option>
-        <option value="8">8 - Very hard</option>
-        <option value="9">9 - Near maximum</option>
-        <option value="10">10 - Maximum</option>
+        ${Array.from({length: 10}, (_, i) => `
+          <option value="${i + 1}"
+            ${i === 5 ? "selected" : ""}>
+            ${i + 1} / 10
+          </option>
+        `).join("")}
       </select>
 
-      <label>Notes</label>
-      <textarea id="coachRunNotes" rows="3"
+      <label>Run notes</label>
+      <textarea id="coachNotes" rows="3"
         placeholder="How did the run feel?"></textarea>
 
-      <button class="full" id="coachSaveRun">
+      <button class="full coach-primary"
+        onclick="saveCoachedRun()">
         Save Run
       </button>
 
-      <button class="secondary full"
-        style="margin-top:10px"
-        id="coachContinueRun">
-        Return to Workout
+      <button class="full secondary"
+        onclick="previousCoachStage()">
+        Return to Last Stage
       </button>
 
-      <button class="secondary full"
-        style="margin-top:10px"
-        id="coachDiscardRun">
+      <button class="full secondary"
+        onclick="resetCoachRun()">
         Discard Run
       </button>
     `;
+  }
 
-    $("coachSaveRun").onclick = saveCoachedRun;
+  /* TIMER DISPLAY */
 
-    $("coachContinueRun").onclick = returnToLastStage;
+  function updateTimerDisplay() {
+    if (!runState) return;
 
-    $("coachDiscardRun").onclick = () => {
-      if (confirm("Discard this unsaved run?")) {
-        prepareRun(runState.type);
+    const current = currentStage();
+
+    const total = runState.stages.reduce(
+      (sum, s) => sum + s.seconds, 0
+    );
+
+    const percent = Math.min(
+      100,
+      runState.elapsed / total * 100
+    );
+
+    if ($("coachCountdown")) {
+      $("coachCountdown").textContent =
+        formatTime(runState.remaining);
+    }
+
+    if ($("coachElapsed")) {
+      $("coachElapsed").textContent =
+        formatTime(runState.elapsed);
+    }
+
+    if ($("coachDistance")) {
+      $("coachDistance").textContent =
+        runState.distance.toFixed(2) + " mi";
+    }
+
+    if ($("coachSpeed")) {
+      $("coachSpeed").textContent =
+        currentSpeed().toFixed(1) + " mph";
+    }
+
+    if ($("coachOverallProgress")) {
+      $("coachOverallProgress").style.width =
+        percent + "%";
+    }
+
+    if ($("coachStageProgress")) {
+      $("coachStageProgress").style.width =
+        Math.max(
+          0,
+          Math.min(
+            100,
+            (1 - runState.remaining / current.seconds) * 100
+          )
+        ) + "%";
+    }
+  }
+
+  /* TIMELINE */
+
+  function renderTimeline() {
+    return runState.stages.map((s, index) => {
+      const logs = runState.stageLogs.filter(
+        log => log.stageIndex === index
+      );
+
+      const latest = logs[logs.length - 1];
+
+      let state = "";
+      let label = "";
+
+      if (
+        index === runState.index &&
+        !runState.finished
+      ) {
+        state = "current";
+        label = "CURRENT";
+      } else if (latest?.action === "completed") {
+        state = "done";
+        label = "✓";
+      } else if (latest?.skipped) {
+        state = "skipped";
+        label = "SKIPPED";
+      } else if (latest) {
+        state = "partial";
+        label = "PARTIAL";
       }
-    };
 
-    summary.scrollIntoView({
-      behavior: "smooth",
-      block: "start"
-    });
+      return `
+        <div class="coach-timeline-row ${state}">
+
+          <div>
+            <strong>${s.name}</strong>
+
+            <div class="muted">
+              ${formatTime(s.seconds)}
+              · ${s.speed.toFixed(1)} mph
+              · ${s.incline}% incline
+            </div>
+          </div>
+
+          <span class="coach-stage-label">
+            ${label}
+          </span>
+
+        </div>
+      `;
+    }).join("");
   }
 
-  function saveCoachedRun() {
-    if (!runState.finished) return;
-
-    if (
-      !validNumber("coachActualMinutes", 0.1) ||
-      !validNumber("coachActualMiles", 0.01)
-    ) {
-      return notify("Enter actual duration and distance");
-    }
-
-    const hr = value("coachActualHR");
-
-    if (hr && (
-      !validNumber("coachActualHR", 1) ||
-      number("coachActualHR") > 250
-    )) {
-      return notify("Enter a valid heart rate");
-    }
-
-    const entry = {
-      date: runState.date || today(),
-      time: new Date().toISOString(),
-      type: runState.type,
-      minutes: number("coachActualMinutes"),
-      miles: number("coachActualMiles"),
-      heartRate: hr ? number("coachActualHR") : null,
-      rpe: number("coachRPE"),
-      notes: value("coachRunNotes"),
-      guided: true,
-      programWeek: runState.week,
-      estimatedMiles: round(runState.distance, 3),
-      timerSeconds: round(runState.elapsed, 1),
-      plannedSeconds: runState.stages.reduce(
-        (sum, s) => sum + s.duration, 0
-      ),
-      stages: runState.stageLogs.map(s => ({...s}))
-    };
-
-    $("coachSaveRun").disabled = true;
-
-    data.runs.push(entry);
-
-    if (!save()) {
-      data.runs.pop();
-      $("coachSaveRun").disabled = false;
-      return;
-    }
-
-    render();
-    prepareRun(runState.type);
-    notify("Run saved successfully");
-  }
+  /* RUNNING COACH INTERFACE */
 
   function renderCoach() {
-    if (!runState.stages.length) return;
+    const container = $("runningCoach");
 
-    const s = currentStage();
-    const next = runState.stages[runState.index + 1];
+    if (!container || !runState) return;
 
-    const planned = runState.stages.reduce(
-      (sum, item) => sum + item.duration, 0
+    const current = currentStage();
+    const status = currentProgramStatus();
+    const scheduled = scheduledRun();
+
+    const total = runState.stages.reduce(
+      (sum, s) => sum + s.seconds, 0
     );
 
-    $("coachWeek").textContent =
-      "WEEK " + runState.week + " · " +
-      trainingPhase(runState.week).toUpperCase();
+    const isScheduled =
+      scheduled && scheduled.type === runState.type;
 
-    $("coachStageNumber").textContent =
-      "STAGE " + (runState.index + 1) +
-      " OF " + runState.stages.length;
+    let scheduleLabel;
 
-    $("coachStageName").textContent =
-      runState.finished
-        ? "RUN COMPLETE"
-        : s.name.toUpperCase();
+    if (status.before) {
+      scheduleLabel =
+        "Practice run — your official program has not started.";
+    } else if (status.finished) {
+      scheduleLabel =
+        "Independent run — your 12-week program has ended.";
+    } else if (!scheduled) {
+      scheduleLabel =
+        "No running scheduled today. Manual runs are optional.";
+    } else if (isScheduled) {
+      scheduleLabel =
+        "Today's prescribed run · Week " + status.week;
+    } else {
+      scheduleLabel =
+        "Manual run · Today's schedule: " + scheduled.name;
+    }
 
-    $("coachClock").textContent =
-      fmtTime(runState.finished ? 0 : runState.remaining);
+    const intensityLabels = {
+      warmup: "WARM-UP",
+      easy: "EASY / CONTROLLED",
+      hard: "HARD EFFORT",
+      cooldown: "COOLDOWN"
+    };
 
-    $("coachEffort").textContent =
-      runState.finished
-        ? "Review your run below"
-        : runState.started && !runState.running
-          ? "Paused · " + s.effort
-          : s.effort;
+    container.innerHTML = `
+      <div class="card coach-card">
 
-    $("coachSpeed").textContent =
-      currentSpeed().toFixed(1);
-
-    $("coachIncline").textContent =
-      s.incline + "%";
-
-    $("coachElapsed").textContent =
-      fmtTime(runState.elapsed);
-
-    $("coachDistance").textContent =
-      runState.distance.toFixed(2) + " mi";
-
-    $("coachNext").textContent = next
-      ? next.name + " · " +
-        fmtTime(next.duration) + " · " +
-        next.speed.toFixed(1) + " mph"
-      : "Finish workout";
-
-    $("coachTotal").textContent =
-      Math.round(planned / 60) + " min";
-
-    const circumference = 2 * Math.PI * 98;
-
-    const fraction = runState.finished
-      ? 0
-      : Math.max(
-          0,
-          runState.remaining / s.duration
-        );
-
-    $("coachArc").setAttribute(
-      "stroke-dasharray",
-      (circumference * fraction) +
-      " " + circumference
-    );
-
-    $("coachStart").textContent =
-      runState.finished
-        ? "Run Complete"
-        : runState.running
-          ? "Pause"
-          : runState.started
-            ? "Resume"
-            : "Start Run";
-
-    $("coachStart").disabled = runState.finished;
-
-    $("coachSkip").disabled =
-      !runState.started || runState.finished;
-
-    $("coachRestart").disabled =
-      !runState.started ||
-      (!runState.finished && runState.index === 0);
-
-    $("coachRestart").textContent =
-      runState.finished
-        ? "Return to Stage"
-        : "Previous Stage";
-
-    $("coachFinish").disabled =
-      !runState.started || runState.finished;
-
-    $("coachRunType").disabled =
-      runState.started;
-
-    $("coachSlower").disabled = runState.finished;
-    $("coachFaster").disabled = runState.finished;
-
-    $("coachTimeline").innerHTML =
-      runState.stages.map((item, i) => `
-        <div class="coach-segment"
-          title="${item.name}"
-          style="
-            flex:${item.duration};
-            background:${
-              i === runState.index && !runState.finished
-                ? "#ffffff"
-                : runState.stageLogs.some(log =>
-                    log.stageIndex === i &&
-                    !log.skipped
-                  )
-                  ? "#4ade80"
-                  : runState.stageLogs.some(log =>
-                      log.stageIndex === i &&
-                      log.skipped
-                    )
-                    ? "#b7791f"
-                    : item.name.includes("Hard")
-                      ? "#28523b"
-                      : "#536071"
-            }">
+        <div class="coach-eyebrow">
+          GUIDED TREADMILL WORKOUT
         </div>
-      `).join("");
+
+        <h2>Running Coach</h2>
+
+        <div class="coach-schedule-note">
+          ${scheduleLabel}
+        </div>
+
+        ${scheduled && !runState.started ? `
+          <button class="full coach-primary"
+            onclick="loadScheduledRun()">
+            Load Today's Scheduled Run
+          </button>
+        ` : ""}
+
+        <label>Run type</label>
+
+        <select id="coachRunType"
+          ${runState.started ? "disabled" : ""}
+          onchange="changeCoachRunType(this.value)">
+
+          ${Object.entries(RUN_TYPES).map(([key, name]) => `
+            <option value="${key}"
+              ${key === runState.type ? "selected" : ""}>
+              ${name}
+            </option>
+          `).join("")}
+
+        </select>
+
+        <h2>${runName(runState.type, runState.week)}</h2>
+
+        <div class="row">
+          <span class="muted">Planned duration</span>
+          <strong>${Math.round(total / 60)} min</strong>
+        </div>
+
+        <div class="coach-progress">
+          <div id="coachOverallProgress"></div>
+        </div>
+
+        <div class="coach-active-stage ${current.intensity}">
+
+          <div class="coach-eyebrow">
+            ${runState.finished
+              ? "RUN FINISHED"
+              : intensityLabels[current.intensity]}
+          </div>
+
+          <h2>
+            ${runState.finished
+              ? "Workout Complete"
+              : current.name}
+          </h2>
+
+          <div class="muted">
+            Stage ${runState.index + 1}
+            of ${runState.stages.length}
+          </div>
+
+          <div id="coachCountdown"
+            class="coach-countdown">
+            ${formatTime(runState.remaining)}
+          </div>
+
+          <div class="coach-progress">
+            <div id="coachStageProgress"></div>
+          </div>
+
+          <div class="coach-metrics">
+
+            <div>
+              <span>Target speed</span>
+              <strong id="coachSpeed">
+                ${currentSpeed().toFixed(1)} mph
+              </strong>
+            </div>
+
+            <div>
+              <span>Incline</span>
+              <strong>${current.incline}%</strong>
+            </div>
+
+          </div>
+
+          ${!runState.finished ? `
+            <div class="coach-controls">
+
+              <button class="secondary"
+                onclick="adjustCoachSpeed(-0.1)">
+                − 0.1 mph
+              </button>
+
+              <button class="secondary"
+                onclick="adjustCoachSpeed(0.1)">
+                + 0.1 mph
+              </button>
+
+            </div>
+
+            <button class="full coach-primary"
+              onclick="toggleCoachTimer()">
+
+              ${runState.running
+                ? "Pause Run"
+                : runState.started
+                  ? "Resume Run"
+                  : "Start Run"}
+
+            </button>
+
+            <div class="coach-controls">
+
+              <button class="secondary"
+                ${!runState.started || runState.index === 0
+                  ? "disabled" : ""}
+                onclick="previousCoachStage()">
+                ← Previous Stage
+              </button>
+
+              <button class="secondary"
+                ${!runState.started ? "disabled" : ""}
+                onclick="skipCoachStage()">
+                Next Stage →
+              </button>
+
+            </div>
+          ` : ""}
+
+        </div>
+
+        <div class="coach-metrics">
+
+          <div>
+            <span>Total elapsed</span>
+            <strong id="coachElapsed">
+              ${formatTime(runState.elapsed)}
+            </strong>
+          </div>
+
+          <div>
+            <span>Estimated distance</span>
+            <strong id="coachDistance">
+              ${runState.distance.toFixed(2)} mi
+            </strong>
+          </div>
+
+        </div>
+
+        <div id="coachSummary"
+          ${runState.finished ? "" : "hidden"}>
+        </div>
+
+        ${!runState.finished ? `
+          <details class="coach-timeline" open>
+
+            <summary>Complete Run Breakdown</summary>
+
+            ${renderTimeline()}
+
+          </details>
+
+          ${runState.started ? `
+            <button class="full secondary"
+              onclick="finishCoachEarly()">
+              Finish Run Early
+            </button>
+
+            <button class="full secondary"
+              onclick="resetCoachRun()">
+              Discard Run
+            </button>
+          ` : ""}
+        ` : ""}
+
+        <p class="muted coach-disclaimer">
+          Adjust your treadmill manually to match the
+          displayed settings. Suggested speeds are starting
+          points, not mandatory targets. Keep easy runs
+          conversational and hard intervals controlled.
+          The timer pauses if the app goes into the background.
+        </p>
+
+      </div>
+    `;
+
+    updateTimerDisplay();
+
+    if (runState.finished) {
+      renderSummary();
+    }
   }
+
+  /* STYLING */
 
   const coachStyle = document.createElement("style");
 
   coachStyle.textContent = `
-    .coach-main {
-      background: linear-gradient(
-        145deg, #172c25, #1c222b
-      );
-      border-color: #28523b;
+
+    .coach-card {
+      border-top: 3px solid #60a5fa !important;
     }
 
-    .coach-display {
+    .coach-eyebrow {
+      color: #60a5fa;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1px;
+    }
+
+    .coach-schedule-note {
+      background: rgba(96,165,250,.09);
+      border: 1px solid rgba(96,165,250,.25);
+      border-radius: 10px;
+      padding: 12px;
+      margin: 12px 0;
+      font-size: 13px;
+      color: #93c5fd;
+      line-height: 1.5;
+    }
+
+    .coach-primary {
+      background: #60a5fa !important;
+      color: #101318 !important;
+      font-weight: 700;
+    }
+
+    .coach-active-stage {
       text-align: center;
-      padding: 16px 0;
+      background: rgba(96,165,250,.07);
+      border: 1px solid rgba(96,165,250,.30);
+      border-radius: 15px;
+      padding: 18px 12px;
+      margin: 16px 0;
     }
 
-    .coach-ring {
-      width: 220px;
-      height: 220px;
-      position: relative;
-      margin: 15px auto;
+    .coach-active-stage.hard {
+      background: rgba(251,146,60,.08);
+      border-color: rgba(251,146,60,.45);
     }
 
-    .coach-ring svg {
-      width: 100%;
-      height: 100%;
-      transform: rotate(-90deg);
+    .coach-active-stage.hard .coach-eyebrow,
+    .coach-active-stage.hard .coach-countdown {
+      color: #fb923c;
     }
 
-    .coach-clock-wrap {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      flex-direction: column;
+    .coach-active-stage.cooldown,
+    .coach-active-stage.warmup {
+      background: rgba(148,163,184,.06);
+      border-color: rgba(148,163,184,.25);
     }
 
-    .coach-clock {
-      font-size: 48px;
-      font-weight: 750;
+    .coach-countdown {
+      font-size: clamp(48px, 15vw, 76px);
+      font-weight: 800;
+      color: #60a5fa;
       font-variant-numeric: tabular-nums;
+      line-height: 1.3;
+      margin: 12px 0;
     }
 
-    .coach-stage {
-      font-size: 21px;
-      color: #4ade80;
-      font-weight: 700;
-      margin-top: 10px;
-    }
-
-    .coach-speed-controls {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-    }
-
-    .coach-speed-controls button {
+    .coach-progress {
+      height: 6px;
       background: #303844;
-      color: white;
-      padding: 8px 13px;
+      border-radius: 20px;
+      overflow: hidden;
+      margin: 12px 0;
     }
 
-    .coach-speed-value {
-      font-size: 29px;
-      font-weight: 700;
+    .coach-progress > div {
+      height: 100%;
+      width: 0%;
+      background: #60a5fa;
+      border-radius: 20px;
+    }
+
+    .coach-metrics {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0,1fr));
+      gap: 10px;
+      margin: 12px 0;
+    }
+
+    .coach-metrics > div {
+      background: rgba(148,163,184,.07);
+      border-radius: 10px;
+      padding: 12px 8px;
+    }
+
+    .coach-metrics span {
+      display: block;
+      font-size: 11px;
+      color: var(--muted, #94a3b8);
+      margin-bottom: 6px;
+    }
+
+    .coach-metrics strong {
+      font-size: 20px;
+      font-variant-numeric: tabular-nums;
     }
 
     .coach-controls {
       display: grid;
-      grid-template-columns: 1fr 1.6fr 1fr;
+      grid-template-columns: 1fr 1fr;
       gap: 8px;
-      margin: 15px 0;
+      margin: 10px 0;
     }
 
     .coach-controls button {
-      font-size: 13px;
-      min-height: 52px;
+      width: 100%;
+      font-size: 12px;
+      padding: 12px 5px;
+    }
+
+    .coach-controls button:disabled {
+      opacity: .35;
     }
 
     .coach-timeline {
+      margin: 20px 0;
+    }
+
+    .coach-timeline summary {
+      color: #60a5fa;
+      font-weight: 700;
+      cursor: pointer;
+      margin-bottom: 10px;
+    }
+
+    .coach-timeline-row {
       display: flex;
-      gap: 3px;
-      margin: 12px 0;
-    }
-
-    .coach-segment {
-      height: 10px;
-      border-radius: 3px;
-    }
-
-    #runningCoach button:disabled {
-      opacity: 0.4;
-      cursor: default;
-    }
-
-    .coach-metric {
-      background: #11161d;
-      border-radius: 12px;
-      padding: 14px;
-    }
-
-    .coach-metric .stat {
-      font-variant-numeric: tabular-nums;
-      font-size: 24px;
-    }
-
-    .coach-legend {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 12px;
-      font-size: 10px;
-      color: #9ca3af;
-      margin: 8px 0;
-    }
-
-    .coach-legend span {
-      display: flex;
+      justify-content: space-between;
       align-items: center;
-      gap: 5px;
+      gap: 10px;
+      padding: 12px 10px;
+      margin: 5px 0;
+      border-left: 3px solid #303844;
+      border-radius: 6px;
+      font-size: 13px;
     }
 
-    .coach-legend i {
-      width: 8px;
-      height: 8px;
-      display: inline-block;
-      border-radius: 2px;
+    .coach-timeline-row .muted {
+      font-size: 11px;
+      margin-top: 5px;
     }
+
+    .coach-timeline-row.current {
+      background: rgba(96,165,250,.10);
+      border-left-color: #60a5fa;
+    }
+
+    .coach-timeline-row.done {
+      border-left-color: #4ade80;
+      color: #4ade80;
+    }
+
+    .coach-timeline-row.skipped,
+    .coach-timeline-row.partial {
+      border-left-color: #fbbf24;
+      color: #fbbf24;
+    }
+
+    .coach-stage-label {
+      font-size: 10px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .coach-divider {
+      height: 1px;
+      background: var(--border, #303844);
+      margin: 20px 0;
+    }
+
+    .coach-disclaimer {
+      font-size: 11px;
+      line-height: 1.6;
+      margin-top: 15px;
+    }
+
+    #coachSummary[hidden] {
+      display: none !important;
+    }
+
+    #runningCoach button.full {
+      margin-top: 8px;
+    }
+
+    #coachNotes {
+      width: 100%;
+      box-sizing: border-box;
+      margin-bottom: 10px;
+    }
+
   `;
 
   document.head.appendChild(coachStyle);
 
-  const coach = document.createElement("div");
+  /* INSTALL RUNNING COACH */
 
-  coach.id = "runningCoach";
+  function installRunningCoach() {
+    const runLogger = $("runType")?.closest(".card");
+    const trainPage = $("train");
 
-  coach.innerHTML = `
-    <div class="card coach-main">
-      <div class="row">
-        <div class="muted" id="coachWeek"></div>
+    if (!trainPage) return;
 
-        <button class="secondary small"
-          id="coachSound">Sound: On</button>
-      </div>
+    const container = document.createElement("div");
+    container.id = "runningCoach";
 
-      <h2 style="margin-top:12px">
-        Treadmill Coach
-      </h2>
-
-      <label>Workout type</label>
-      <select id="coachRunType">
-        <option>Intervals</option>
-        <option>Easy Run</option>
-        <option>Zone 2</option>
-        <option>Tempo</option>
-      </select>
-
-      <div class="coach-display">
-        <div class="muted" id="coachStageNumber"></div>
-
-        <div class="coach-stage"
-          id="coachStageName"></div>
-
-        <div class="coach-ring">
-          <svg viewBox="0 0 220 220">
-            <circle cx="110" cy="110" r="98"
-              stroke="#303844"
-              stroke-width="9"
-              fill="none"/>
-
-            <circle id="coachArc"
-              cx="110" cy="110" r="98"
-              stroke="#4ade80"
-              stroke-width="9"
-              stroke-linecap="round"
-              fill="none"/>
-          </svg>
-
-          <div class="coach-clock-wrap">
-            <div class="coach-clock"
-              id="coachClock">0:00</div>
-
-            <div class="muted">TIME REMAINING</div>
-          </div>
-        </div>
-
-        <p class="muted" id="coachEffort"></p>
-
-        <div class="grid">
-          <div>
-            <div class="muted">TARGET SPEED</div>
-
-            <div class="coach-speed-controls">
-              <button id="coachSlower"
-                aria-label="Decrease speed">−</button>
-
-              <div class="coach-speed-value"
-                id="coachSpeed">0.0</div>
-
-              <button id="coachFaster"
-                aria-label="Increase speed">+</button>
-            </div>
-
-            <div class="muted">MPH</div>
-          </div>
-
-          <div>
-            <div class="muted">TARGET INCLINE</div>
-            <div class="coach-speed-value"
-              id="coachIncline">0%</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="grid">
-        <div class="coach-metric">
-          <div class="muted">Elapsed time</div>
-          <div class="stat" id="coachElapsed">0:00</div>
-        </div>
-
-        <div class="coach-metric">
-          <div class="muted">Estimated distance</div>
-          <div class="stat" id="coachDistance">0.00 mi</div>
-        </div>
-      </div>
-
-      <div class="coach-controls">
-        <button class="secondary"
-          id="coachRestart">Previous Stage</button>
-
-        <button id="coachStart">Start Run</button>
-
-        <button class="secondary"
-          id="coachSkip">Skip Stage</button>
-      </div>
-
-      <div class="muted">UP NEXT</div>
-
-      <p id="coachNext"></p>
-
-      <div class="coach-timeline"
-        id="coachTimeline"></div>
-
-      <div class="row">
-        <span class="muted">0 min</span>
-        <span class="muted" id="coachTotal"></span>
-      </div>
-
-      <div class="coach-legend">
-        <span>
-          <i style="background:#4ade80"></i>
-          Completed
-        </span>
-        <span>
-          <i style="background:#ffffff"></i>
-          Current
-        </span>
-        <span>
-          <i style="background:#b7791f"></i>
-          Skipped
-        </span>
-        <span>
-          <i style="background:#536071"></i>
-          Upcoming
-        </span>
-      </div>
-
-      <button class="secondary full"
-        style="margin-top:18px"
-        id="coachFinish">
-        Finish Run Early
-      </button>
-
-      <p class="muted">
-        Adjust your treadmill manually.
-        Speeds and inclines are suggestions.
-        Reduce speed if the effort feels excessive.
-        Keep the app visible during your workout.
-      </p>
-    </div>
-
-    <div class="card" id="coachSummary"
-      style="display:none"></div>
-  `;
-
-  // Insert the coach before the original run logger.
-
-  $("runType").closest(".card").before(coach);
-
-  $("coachStart").onclick = toggleRun;
-  $("coachSkip").onclick = skipStage;
-  $("coachRestart").onclick = previousStage;
-  $("coachFinish").onclick = endRunEarly;
-  $("coachSound").onclick = toggleSound;
-
-  $("coachSlower").onclick = () => adjustSpeed(-0.1);
-  $("coachFaster").onclick = () => adjustSpeed(0.1);
-
-  $("coachRunType").onchange = event =>
-    prepareRun(event.target.value);
-
-  // Add a quick link to the guided workout.
-
-  const coachLink = document.createElement("button");
-
-  coachLink.className = "full";
-  coachLink.style.margin = "10px 0";
-  coachLink.textContent = "Open Treadmill Coach";
-
-  coachLink.onclick = () => {
-    if (!runState.started) {
-      const day = selectedProgramDay;
-
-      const type = day === 3
-        ? "Intervals"
-        : day === 6
-          ? "Zone 2"
-          : "Easy Run";
-
-      $("coachRunType").value = type;
-      prepareRun(type);
+    if (runLogger) {
+      runLogger.before(container);
+    } else {
+      trainPage.appendChild(container);
     }
 
-    coach.scrollIntoView({
-      behavior: "smooth",
-      block: "start"
-    });
-  };
+    const guided = $("guidedWorkout");
 
-  const guidedWorkout = $("guidedWorkout");
+    if (guided) {
+      const shortcut = document.createElement("button");
 
-  if (guidedWorkout) {
-    guidedWorkout.after(coachLink);
-  }
+      shortcut.className = "full secondary";
+      shortcut.style.marginBottom = "15px";
+      shortcut.textContent = "Open Guided Running Coach";
 
-  // Add a shortcut to the Today screen.
+      shortcut.onclick = function () {
+        if (!runState?.started) {
+          prepareRun(defaultRunType());
+        }
 
-  const todayRunLink = document.createElement("button");
+        container.scrollIntoView({
+          behavior: "smooth",
+          block: "start"
+        });
+      };
 
-  todayRunLink.className = "secondary full";
-  todayRunLink.style.marginTop = "10px";
-  todayRunLink.textContent = "Open Running Coach";
+      guided.after(shortcut);
+    }
 
-  todayRunLink.onclick = () => {
-    navigate("train");
+    prepareRun(defaultRunType());
 
-    coach.scrollIntoView({
-      behavior: "smooth",
-      block: "start"
-    });
-  };
+    const previousNavigate = navigate;
 
-  const todayWorkout = $("todayWorkout");
+    navigate = function (page) {
+      previousNavigate.apply(this, arguments);
 
-  if (todayWorkout?.closest(".card")) {
-    todayWorkout.closest(".card")
-      .appendChild(todayRunLink);
-  }
-
-  // Pause safely when the app is backgrounded.
-
-  document.addEventListener(
-    "visibilitychange",
-    () => {
-      if (
-        document.visibilityState === "hidden" &&
-        runState.running
-      ) {
-        tickRun();
-        stopClock();
-        releaseWakeLock();
-        renderCoach();
+      if (page === "train" && !runState?.started) {
+        prepareRun(defaultRunType());
       }
-    }
-  );
+    };
 
-  // Warn before leaving an unsaved workout,
-  // where the browser supports this behavior.
+    document.addEventListener(
+      "visibilitychange",
+      function () {
+        if (document.hidden && runState?.running) {
+          pauseRun(false);
+        } else if (!document.hidden && !runState?.started) {
+          prepareRun(defaultRunType());
+        }
+      }
+    );
 
-  window.addEventListener("beforeunload", event => {
-    if (runState.started) {
-      event.preventDefault();
-      event.returnValue = "";
-    }
-  });
+    let lastDate = today();
 
-  $("coachRunType").value = defaultRunType();
+    setInterval(function () {
+      if (today() !== lastDate) {
+        lastDate = today();
 
-  prepareRun(defaultRunType());
+        if (!runState?.started) {
+          prepareRun(defaultRunType());
+        }
+      }
+    }, 30000);
+  }
+
+  installRunningCoach();
 
 })();
