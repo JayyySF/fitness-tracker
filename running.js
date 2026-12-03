@@ -1,5 +1,5 @@
 
-/* Fitness Tracker V4 — Treadmill Coach */
+/* Fitness Tracker V4.1 — Treadmill Coach */
 
 (() => {
   "use strict";
@@ -92,14 +92,12 @@
     if (week >= 5 && week <= 7) {
       hardMinutes = 3;
       easyMinutes = 1;
-      hardSpeed = 7.5;
     }
 
     if (week >= 9 && week <= 11) {
       rounds = 4;
       hardMinutes = 4;
       easyMinutes = 2;
-      hardSpeed = 7.5;
     }
 
     stages.push(
@@ -178,6 +176,7 @@
       stageDistance: 0
     });
 
+    $("coachRunType").value = type;
     $("coachSummary").innerHTML = "";
     $("coachSummary").style.display = "none";
 
@@ -201,10 +200,17 @@
         "wakeLock" in navigator &&
         document.visibilityState === "visible"
       ) {
-        wakeLock = await navigator.wakeLock.request("screen");
+        const lock = await navigator.wakeLock.request("screen");
+
+        if (!runState.running) {
+          await lock.release();
+          return;
+        }
+
+        wakeLock = lock;
       }
     } catch (error) {
-      // Unsupported or unavailable. Continue normally.
+      // Continue normally if unavailable.
     }
   }
 
@@ -235,7 +241,9 @@
 
     try {
       if (navigator.vibrate) {
-        navigator.vibrate(finished ? [150,100,150] : 150);
+        navigator.vibrate(
+          finished ? [150, 100, 150] : 150
+        );
       }
 
       if (!audioContext) return;
@@ -302,7 +310,6 @@
     requestWakeLock();
 
     clearInterval(timerInterval);
-
     timerInterval = setInterval(tickRun, 200);
 
     renderCoach();
@@ -312,12 +319,15 @@
     if (!runState.running) return;
 
     const now = Date.now();
-    let delta = (now - runState.lastTick) / 1000;
+
+    let delta = Math.max(
+      0,
+      (now - runState.lastTick) / 1000
+    );
 
     runState.lastTick = now;
 
     // Pause if the browser was suspended.
-    // Avoid logging time that may not have been exercised.
     if (delta > 5) {
       stopClock();
       releaseWakeLock();
@@ -350,13 +360,15 @@
     renderCoach();
   }
 
-  function recordStage(skipped) {
+  function recordStage(skipped, action = null) {
     runState.stageLogs.push({
+      stageIndex: runState.index,
       name: currentStage().name,
       plannedSeconds: currentStage().duration,
       actualSeconds: round(runState.stageElapsed, 1),
       estimatedMiles: round(runState.stageDistance, 3),
-      skipped
+      skipped,
+      action: action || (skipped ? "skipped" : "completed")
     });
 
     runState.stageElapsed = 0;
@@ -382,30 +394,79 @@
   function skipStage() {
     if (!runState.started || runState.finished) return;
 
+    const originalIndex = runState.index;
+
     if (runState.running) tickRun();
 
-    if (!runState.finished) {
+    if (
+      !runState.finished &&
+      runState.index === originalIndex
+    ) {
       advanceStage(true);
     }
   }
 
-  function restartStage() {
-    if (!runState.started || runState.finished) return;
+  // NEW: Return to the previous stage.
+  // Preserve accumulated workout time and distance.
 
-    if (!confirm(
-      "Restart this stage? Your previous effort will remain logged."
-    )) return;
+  function previousStage() {
+    if (!runState.started) return;
+
+    if (runState.finished) {
+      returnToLastStage();
+      return;
+    }
 
     if (runState.running) tickRun();
 
-    if (runState.finished) return;
+    if (runState.finished) {
+      returnToLastStage();
+      return;
+    }
 
-    recordStage(true);
+    if (runState.index === 0) return;
 
+    if (runState.stageElapsed > 0) {
+      recordStage(true, "went_back");
+    }
+
+    runState.index--;
     runState.remaining = currentStage().duration;
     runState.speedOffset = 0;
+    runState.stageElapsed = 0;
+    runState.stageDistance = 0;
+    runState.lastTick = Date.now();
+
+    playCue();
+    renderCoach();
+  }
+
+  // NEW: Recover from accidentally skipping
+  // the final stage or finishing early.
+
+  function returnToLastStage() {
+    if (!runState.finished) return;
+
+    stopClock();
+
+    runState.finished = false;
+    runState.remaining = currentStage().duration;
+    runState.speedOffset = 0;
+    runState.stageElapsed = 0;
+    runState.stageDistance = 0;
+    runState.lastTick = Date.now();
+
+    $("coachSummary").innerHTML = "";
+    $("coachSummary").style.display = "none";
 
     renderCoach();
+
+    $("runningCoach").scrollIntoView({
+      behavior: "smooth",
+      block: "start"
+    });
+
+    notify("Stage restored. Tap Resume to continue.");
   }
 
   function adjustSpeed(amount) {
@@ -430,13 +491,13 @@
   function endRunEarly() {
     if (!runState.started || runState.finished) return;
 
-    if (!confirm("Finish and save your run so far?")) return;
+    if (!confirm("Finish and review your run so far?")) return;
 
     if (runState.running) tickRun();
 
     if (runState.finished) return;
 
-    recordStage(true);
+    recordStage(true, "finished_early");
     finishRun();
   }
 
@@ -520,12 +581,20 @@
 
       <button class="secondary full"
         style="margin-top:10px"
+        id="coachContinueRun">
+        Return to Workout
+      </button>
+
+      <button class="secondary full"
+        style="margin-top:10px"
         id="coachDiscardRun">
         Discard Run
       </button>
     `;
 
     $("coachSaveRun").onclick = saveCoachedRun;
+
+    $("coachContinueRun").onclick = returnToLastStage;
 
     $("coachDiscardRun").onclick = () => {
       if (confirm("Discard this unsaved run?")) {
@@ -577,10 +646,13 @@
       stages: runState.stageLogs.map(s => ({...s}))
     };
 
+    $("coachSaveRun").disabled = true;
+
     data.runs.push(entry);
 
     if (!save()) {
       data.runs.pop();
+      $("coachSaveRun").disabled = false;
       return;
     }
 
@@ -613,10 +685,14 @@
         : s.name.toUpperCase();
 
     $("coachClock").textContent =
-      fmtTime(runState.remaining);
+      fmtTime(runState.finished ? 0 : runState.remaining);
 
     $("coachEffort").textContent =
-      runState.finished ? "Review your run below" : s.effort;
+      runState.finished
+        ? "Review your run below"
+        : runState.started && !runState.running
+          ? "Paused · " + s.effort
+          : s.effort;
 
     $("coachSpeed").textContent =
       currentSpeed().toFixed(1);
@@ -669,7 +745,13 @@
       !runState.started || runState.finished;
 
     $("coachRestart").disabled =
-      !runState.started || runState.finished;
+      !runState.started ||
+      (!runState.finished && runState.index === 0);
+
+    $("coachRestart").textContent =
+      runState.finished
+        ? "Return to Stage"
+        : "Previous Stage";
 
     $("coachFinish").disabled =
       !runState.started || runState.finished;
@@ -677,19 +759,31 @@
     $("coachRunType").disabled =
       runState.started;
 
+    $("coachSlower").disabled = runState.finished;
+    $("coachFaster").disabled = runState.finished;
+
     $("coachTimeline").innerHTML =
       runState.stages.map((item, i) => `
         <div class="coach-segment"
+          title="${item.name}"
           style="
             flex:${item.duration};
             background:${
-              i < runState.index
-                ? "#4ade80"
-                : i === runState.index
-                  ? "#ffffff"
-                  : item.name.includes("Hard")
-                    ? "#28523b"
-                    : "#536071"
+              i === runState.index && !runState.finished
+                ? "#ffffff"
+                : runState.stageLogs.some(log =>
+                    log.stageIndex === i &&
+                    !log.skipped
+                  )
+                  ? "#4ade80"
+                  : runState.stageLogs.some(log =>
+                      log.stageIndex === i &&
+                      log.skipped
+                    )
+                    ? "#b7791f"
+                    : item.name.includes("Hard")
+                      ? "#28523b"
+                      : "#536071"
             }">
         </div>
       `).join("");
@@ -772,7 +866,7 @@
 
     .coach-controls button {
       font-size: 13px;
-      min-height: 48px;
+      min-height: 52px;
     }
 
     .coach-timeline {
@@ -800,6 +894,29 @@
     .coach-metric .stat {
       font-variant-numeric: tabular-nums;
       font-size: 24px;
+    }
+
+    .coach-legend {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      font-size: 10px;
+      color: #9ca3af;
+      margin: 8px 0;
+    }
+
+    .coach-legend span {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .coach-legend i {
+      width: 8px;
+      height: 8px;
+      display: inline-block;
+      border-radius: 2px;
     }
   `;
 
@@ -901,12 +1018,12 @@
 
       <div class="coach-controls">
         <button class="secondary"
-          id="coachRestart">Restart Stage</button>
+          id="coachRestart">Previous Stage</button>
 
         <button id="coachStart">Start Run</button>
 
         <button class="secondary"
-          id="coachSkip">Skip</button>
+          id="coachSkip">Skip Stage</button>
       </div>
 
       <div class="muted">UP NEXT</div>
@@ -919,6 +1036,25 @@
       <div class="row">
         <span class="muted">0 min</span>
         <span class="muted" id="coachTotal"></span>
+      </div>
+
+      <div class="coach-legend">
+        <span>
+          <i style="background:#4ade80"></i>
+          Completed
+        </span>
+        <span>
+          <i style="background:#ffffff"></i>
+          Current
+        </span>
+        <span>
+          <i style="background:#b7791f"></i>
+          Skipped
+        </span>
+        <span>
+          <i style="background:#536071"></i>
+          Upcoming
+        </span>
       </div>
 
       <button class="secondary full"
@@ -945,7 +1081,7 @@
 
   $("coachStart").onclick = toggleRun;
   $("coachSkip").onclick = skipStage;
-  $("coachRestart").onclick = restartStage;
+  $("coachRestart").onclick = previousStage;
   $("coachFinish").onclick = endRunEarly;
   $("coachSound").onclick = toggleSound;
 
@@ -983,7 +1119,11 @@
     });
   };
 
-  $("guidedWorkout").after(coachLink);
+  const guidedWorkout = $("guidedWorkout");
+
+  if (guidedWorkout) {
+    guidedWorkout.after(coachLink);
+  }
 
   // Add a shortcut to the Today screen.
 
@@ -995,14 +1135,19 @@
 
   todayRunLink.onclick = () => {
     navigate("train");
+
     coach.scrollIntoView({
       behavior: "smooth",
       block: "start"
     });
   };
 
-  $("todayWorkout").closest(".card")
-    .appendChild(todayRunLink);
+  const todayWorkout = $("todayWorkout");
+
+  if (todayWorkout?.closest(".card")) {
+    todayWorkout.closest(".card")
+      .appendChild(todayRunLink);
+  }
 
   // Pause safely when the app is backgrounded.
 
