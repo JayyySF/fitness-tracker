@@ -1,5 +1,8 @@
 
-/* Fitness Tracker — Schedule & Dashboard V8.2 */
+/* =====================================================
+   FITNESS TRACKER V8.3
+   Program Schedule & Unified Daily Routine
+   ===================================================== */
 
 (function () {
   "use strict";
@@ -8,21 +11,59 @@
   const DAY_MS = 86400000;
 
   const DAY_NAMES = [
-    "Sunday", "Monday", "Tuesday",
-    "Wednesday", "Thursday", "Friday", "Saturday"
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday"
   ];
 
-  const PREPARATION = [
-    ["weight", "Record starting weight"],
-    ["measurements", "Record body measurements"],
+  const PREPARATION_ITEMS = [
+    ["weight", "Record starting bodyweight"],
+    ["measurements", "Record starting measurements"],
     ["photos", "Take baseline progress photos"],
-    ["nutrition", "Confirm calorie and macro targets"],
-    ["equipment", "Confirm gym equipment"],
-    ["schedule", "Review training schedule"],
-    ["backup", "Create initial data backup"]
+    ["nutrition", "Review nutrition targets"],
+    ["equipment", "Prepare workout equipment"],
+    ["schedule", "Review the training program"],
+    ["backup", "Create a fitness data backup"]
   ];
 
-  /* PROGRAM STATUS */
+  let lastDate = today();
+
+  /* DATA INITIALIZATION */
+
+  function initializeSchedule() {
+    if (
+      !data.preparationChecklist ||
+      typeof data.preparationChecklist !== "object"
+    ) {
+      data.preparationChecklist = {};
+    }
+
+    if (
+      !data.sessionCompletion ||
+      typeof data.sessionCompletion !== "object"
+    ) {
+      data.sessionCompletion = {};
+    }
+
+    if (!data.routineTrackingStart) {
+      data.routineTrackingStart = today();
+    }
+  }
+
+  function esc(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  /* DATE UTILITIES */
 
   function dateNumber(date) {
     return Date.parse(date + "T00:00:00Z");
@@ -34,40 +75,63 @@
     ).toISOString().slice(0, 10);
   }
 
-  function formatDate(date) {
+  function formatDate(date, includeYear = false) {
     return new Date(date + "T12:00:00")
       .toLocaleDateString("en-US", {
-        weekday: "long",
         month: "long",
         day: "numeric",
-        year: "numeric"
+        ...(includeYear ? { year: "numeric" } : {})
       });
   }
+
+  function weekday(date) {
+    return new Date(
+      date + "T12:00:00"
+    ).getDay();
+  }
+
+  /* PROGRAM STATUS */
 
   function programStatus(date = today()) {
     const start = data.settings.startDate;
 
     const elapsed = Math.floor(
-      (dateNumber(date) - dateNumber(start)) / DAY_MS
+      (dateNumber(date) - dateNumber(start)) /
+      DAY_MS
     );
 
-    const end = addDays(start, PROGRAM_LENGTH - 1);
+    const before = elapsed < 0;
+
+    const active =
+      elapsed >= 0 &&
+      elapsed < PROGRAM_LENGTH;
+
+    const finished =
+      elapsed >= PROGRAM_LENGTH;
 
     return {
       start,
-      end,
+      end: addDays(start, PROGRAM_LENGTH - 1),
       elapsed,
-      before: elapsed < 0,
-      active: elapsed >= 0 && elapsed < PROGRAM_LENGTH,
-      finished: elapsed >= PROGRAM_LENGTH,
-      daysUntil: Math.max(0, -elapsed),
-      day: Math.max(0, Math.min(84, elapsed + 1)),
-      week: elapsed < 0
+      before,
+      active,
+      finished,
+      daysUntil: before ? -elapsed : 0,
+      day: before
         ? 0
-        : Math.min(12, Math.floor(elapsed / 7) + 1),
+        : Math.min(PROGRAM_LENGTH, elapsed + 1),
+      week: before
+        ? 0
+        : Math.min(
+            12,
+            Math.floor(elapsed / 7) + 1
+          ),
       percent: Math.max(
         0,
-        Math.min(100, elapsed / PROGRAM_LENGTH * 100)
+        Math.min(
+          100,
+          elapsed / PROGRAM_LENGTH * 100
+        )
       )
     };
   }
@@ -76,81 +140,75 @@
     return programStatus(date).active;
   }
 
-  function initializeSchedule() {
-    if (!data.preparationChecklist) {
-      data.preparationChecklist = {};
-    }
+  /* RUNNING PRESCRIPTIONS */
 
-    if (!data.sessionCompletion) {
-      data.sessionCompletion = {};
-    }
-  }
-
-  /* DAILY RUN PRESCRIPTIONS */
-
-  function runPrescription(day, week) {
-    const deload = week === 4 || week === 8;
-
+  function runPrescription(day, week = 1) {
     if (day === 1 || day === 5) {
       return {
         type: "easy",
-        name: "Easy Run",
+        name: "Easy Treadmill Run",
         minutes: 15,
-        intensity: "Easy",
-        speed: "5.5 mph",
-        incline: "1% while running",
+        intensity: "Conversational effort",
+        speed: "3.5–5.5 mph",
+        incline: "0–1%",
         description:
-          "Maintain a comfortable, conversational pace.",
+          "Comfortable aerobic running after lifting.",
         stages: [
-          ["Warm-up walk", 3],
-          ["Easy run", 10],
-          ["Cooldown walk", 2]
+          { name: "Warm-up walk", minutes: 3 },
+          { name: "Easy run", minutes: 10 },
+          { name: "Cool-down walk", minutes: 2 }
         ]
       };
     }
 
     if (day === 3) {
-      if (deload || week === 12) {
+      if ([4, 8, 12].includes(week)) {
         return {
           type: "intervals",
-          name: deload
-            ? "Deload — Easy Run"
-            : "Controlled Assessment Run",
+          name: week === 12
+            ? "Controlled Assessment Run"
+            : "Deload Treadmill Run",
           minutes: 40,
-          intensity: "Controlled",
-          speed: "5.5 mph suggested",
-          incline: "1% while running",
-          description: deload
-            ? "Keep the effort comfortable during your recovery week."
-            : "Compare pace, heart rate and effort with your earlier runs.",
+          intensity: "Comfortable aerobic effort",
+          speed: "Adjust to comfortable pace",
+          incline: "0–1%",
+          description:
+            "Reduce intensity and focus on controlled running.",
           stages: [
-            ["Warm-up", 5],
-            ["Controlled running", 30],
-            ["Cooldown", 5]
+            { name: "Warm-up", minutes: 5 },
+            { name: "Easy aerobic run", minutes: 30 },
+            { name: "Cool-down", minutes: 5 }
           ]
         };
       }
 
-      const rounds = week <= 7 ? 6 : 4;
-      const hard = week <= 3 ? 2 : week <= 7 ? 3 : 4;
-      const easy = week <= 3 ? 2 : week <= 7 ? 1 : 2;
+      let intervalDescription =
+        "6 × 2 min hard / 2 min easy";
+
+      if (week >= 5 && week <= 7) {
+        intervalDescription =
+          "6 × 3 min hard / 1 min easy";
+      }
+
+      if (week >= 9 && week <= 11) {
+        intervalDescription =
+          "4 × 4 min hard / 2 min easy";
+      }
 
       return {
         type: "intervals",
         name: "Treadmill Intervals",
         minutes: 40,
-        intensity: "Hard / Easy",
-        speed: "7.5 mph hard",
-        incline: "1% during hard efforts",
-        description:
-          "Hard efforts should be challenging but controlled. " +
-          "Adjust speed to your current fitness.",
+        intensity: "Controlled hard efforts",
+        speed: "4.5–7.5 mph starting guidance",
+        incline: "0–1%",
+        description: intervalDescription,
         stages: [
-          ["Warm-up walk", 4],
-          ["Warm-up jog", 4],
-          [`${rounds} × ${hard} min hard / ${easy} min easy`, 24],
-          ["Cooldown jog", 4],
-          ["Cooldown walk", 4]
+          { name: "Warm-up walk", minutes: 4 },
+          { name: "Warm-up jog", minutes: 4 },
+          { name: intervalDescription, minutes: 24 },
+          { name: "Cool-down jog", minutes: 4 },
+          { name: "Cool-down walk", minutes: 4 }
         ]
       };
     }
@@ -158,18 +216,17 @@
     if (day === 6) {
       return {
         type: "zone2",
-        name: "Zone 2 Endurance Run",
+        name: "Zone 2 Treadmill Run",
         minutes: 40,
-        intensity: "Zone 2",
-        speed: "5.5 mph suggested",
-        incline: "1% while running",
+        intensity: "Comfortable conversational effort",
+        speed: "Adjust to aerobic effort",
+        incline: "0–1%",
         description:
-          "Maintain conversational effort. Reduce speed or walk " +
-          "if necessary to keep your effort easy.",
+          "Build aerobic endurance without excessive fatigue.",
         stages: [
-          ["Warm-up", 5],
-          ["Zone 2 running", 30],
-          ["Cooldown", 5]
+          { name: "Warm-up", minutes: 5 },
+          { name: "Zone 2 run", minutes: 30 },
+          { name: "Cool-down", minutes: 5 }
         ]
       };
     }
@@ -177,7 +234,7 @@
     return null;
   }
 
-  /* WORKOUT COMPLETION */
+  /* PROGRAM COMPLETION */
 
   function completionFor(date = today()) {
     initializeSchedule();
@@ -186,66 +243,101 @@
   }
 
   function strengthComplete(date = today()) {
-    const completion = completionFor(date);
-
-    if (completion.strength !== undefined) {
-      return completion.strength;
-    }
-
     const status = programStatus(date);
 
     if (!status.active) return false;
 
-    const day = new Date(date + "T12:00:00").getDay();
+    const day = weekday(date);
     const workout = PROGRAM[day];
 
-    if (!workout || !workout.exercises.length) {
+    if (!workout?.exercises?.length) {
       return false;
     }
 
+    const completion = completionFor(date);
+
+    if (typeof completion.strength === "boolean") {
+      return completion.strength;
+    }
+
     return workout.exercises.every(exercise => {
-      const count = data.sets.filter(set =>
+      const required =
+        typeof plannedSets === "function"
+          ? plannedSets(exercise, status.week)
+          : exercise[1];
+
+      const logged = (data.sets || []).filter(set =>
         set.date === date &&
         set.exercise === exercise[0] &&
         set.guided === true &&
-        set.programDay === day
+        set.officialProgram !== false &&
+        Number(set.programDay) === day
       ).length;
 
-      return count >= plannedSets(exercise, status.week);
+      return logged >= required;
     });
   }
 
   function runningComplete(date = today()) {
-    const completion = completionFor(date);
-
-    if (completion.running !== undefined) {
-      return completion.running;
-    }
-
     const status = programStatus(date);
 
     if (!status.active) return false;
 
-    const day = new Date(date + "T12:00:00").getDay();
-    const prescription = runPrescription(day, status.week);
+    const prescription = runPrescription(
+      weekday(date),
+      status.week
+    );
 
     if (!prescription) return false;
 
-    return data.runs.some(run =>
+    const completion = completionFor(date);
+
+    if (typeof completion.running === "boolean") {
+      return completion.running;
+    }
+
+    return (data.runs || []).some(run =>
       run.date === date &&
-      String(run.type).toLowerCase() === prescription.type &&
-      Number(run.minutes) >= prescription.minutes
+      run.officialProgram !== false &&
+      String(run.type).toLowerCase() ===
+        prescription.type &&
+      Number(run.minutes) >=
+        prescription.minutes
     );
   }
 
   window.toggleSessionCompletion = function (type) {
-    if (!programStatus().active) {
-      return notify("Your official program is not active.");
-    }
-
     initializeSchedule();
 
+    if (!["strength", "running"].includes(type)) {
+      return;
+    }
+
     const date = today();
+
+    if (!programStatus(date).active) {
+      return;
+    }
+
+    const day = weekday(date);
+
+    if (
+      type === "strength" &&
+      !PROGRAM[day]?.exercises?.length
+    ) return;
+
+    if (
+      type === "running" &&
+      !runPrescription(
+        day,
+        programStatus(date).week
+      )
+    ) return;
+
+    const original =
+      data.sessionCompletion[date]
+        ? { ...data.sessionCompletion[date] }
+        : null;
 
     const current = type === "strength"
       ? strengthComplete(date)
@@ -256,473 +348,1110 @@
       [type]: !current
     };
 
-    commit(
+    if (!save()) {
+      if (original) {
+        data.sessionCompletion[date] = original;
+      } else {
+        delete data.sessionCompletion[date];
+      }
+
+      notify("Unable to update completion.");
+      return;
+    }
+
+    render();
+
+    notify(
       current
-        ? "Completion status updated"
-        : "Session marked complete"
+        ? "Completion removed."
+        : "Workout marked complete."
     );
   };
 
-  /* PREPARATION CHECKLIST */
+  window.clearSessionCompletionOverride = function (type) {
+    const date = today();
+    const completion = completionFor(date);
+
+    if (!(type in completion)) return;
+
+    const original = { ...completion };
+
+    delete completion[type];
+
+    if (!Object.keys(completion).length) {
+      delete data.sessionCompletion[date];
+    }
+
+    if (!save()) {
+      data.sessionCompletion[date] = original;
+      return;
+    }
+
+    render();
+    notify("Automatic tracking restored.");
+  };
+
+  /* PRE-PROGRAM PREPARATION */
 
   window.togglePreparation = function (key) {
     initializeSchedule();
 
-    const previous = data.preparationChecklist[key];
+    if (!PREPARATION_ITEMS.some(
+      item => item[0] === key
+    )) return;
 
-    data.preparationChecklist[key] = !previous;
+    const original =
+      Boolean(data.preparationChecklist[key]);
 
-    if (save() === false) {
-      data.preparationChecklist[key] = previous;
+    data.preparationChecklist[key] = !original;
+
+    if (!save()) {
+      data.preparationChecklist[key] = original;
       return;
     }
 
     renderSchedule();
   };
 
-  /* NAVIGATION */
+  /* NAVIGATION SHORTCUTS */
+
+  function scrollToElement(id) {
+    document.getElementById(id)
+      ?.scrollIntoView({
+        behavior: "smooth",
+        block: "start"
+      });
+  }
 
   window.openScheduledStrength = function () {
+    if (!programStatus().active) {
+      notify("No active scheduled workout.");
+      return;
+    }
+
     navigate("train");
 
-    selectProgramDay(new Date().getDay());
+    if (typeof selectProgramDay === "function") {
+      selectProgramDay(weekday(today()));
+    }
 
-    $("guidedWorkout")?.scrollIntoView({
-      behavior: "smooth",
-      block: "start"
-    });
+    scrollToElement("guidedWorkout");
   };
 
   window.previewFirstWorkout = function () {
-    const status = programStatus();
-
-    const firstDay = new Date(
-      status.start + "T12:00:00"
-    ).getDay();
-
     navigate("train");
 
-    selectProgramDay(firstDay);
+    if (typeof selectProgramDay === "function") {
+      selectProgramDay(
+        weekday(data.settings.startDate)
+      );
+    }
 
-    $("guidedWorkout")?.scrollIntoView({
-      behavior: "smooth",
-      block: "start"
-    });
+    scrollToElement("guidedWorkout");
   };
 
   window.openScheduledRun = function () {
     const status = programStatus();
 
-    if (!status.active) {
-      return notify("Your official program is not active.");
-    }
+    if (!status.active) return;
 
     const prescription = runPrescription(
-      new Date().getDay(),
+      weekday(today()),
       status.week
     );
 
-    if (!prescription) {
-      return notify("No running scheduled today.");
-    }
+    if (!prescription) return;
 
     navigate("train");
 
     if (typeof window.loadScheduledRun === "function") {
-      window.loadScheduledRun(prescription.type);
-    } else {
-      const selector = $("coachRunType");
-
-      if (selector && !selector.disabled) {
-        selector.value = prescription.type;
-
-        selector.dispatchEvent(
-          new Event("change", { bubbles: true })
-        );
-      }
+      window.loadScheduledRun(
+        prescription.type
+      );
     }
 
-    $("runningCoach")?.scrollIntoView({
+    scrollToElement("runningCoach");
+  };
+
+  window.openRoutineMobility = function (type) {
+    if (typeof window.openMobilityRoutine === "function") {
+      window.openMobilityRoutine(type);
+    } else {
+      notify("Mobility module is unavailable.");
+    }
+  };
+
+  window.openRoutineSupplement = function (id) {
+    if (typeof window.toggleSupplement === "function") {
+      window.toggleSupplement(id);
+    }
+  };
+
+  window.openRoutineWeight = function () {
+    navigate("progress");
+
+    const progressPage =
+      document.getElementById("progress");
+
+    if (!progressPage) return;
+
+    const inputs = [
+      "bodyWeight",
+      "bodyweight",
+      "weightInput",
+      "weightValue",
+      "logWeight",
+      "weight"
+    ];
+
+    let input = inputs
+      .map(id => document.getElementById(id))
+      .find(element =>
+        element &&
+        element.tagName === "INPUT" &&
+        progressPage.contains(element)
+      );
+
+    if (!input) {
+      input = Array.from(
+        progressPage.querySelectorAll("input")
+      ).find(element =>
+        /body.?weight|weight.*lbs/i.test(
+          element.placeholder || ""
+        )
+      );
+    }
+
+    if (input) {
+      input.closest(".card")
+        ?.scrollIntoView({
+          behavior: "smooth",
+          block: "center"
+        });
+
+      input.focus({ preventScroll: true });
+
+      return;
+    }
+
+    const card = Array.from(
+      progressPage.querySelectorAll(".card")
+    ).find(element =>
+      /log.*weight|record.*weight/i.test(
+        element.querySelector("h2,h3")
+          ?.textContent || ""
+      )
+    );
+
+    card?.scrollIntoView({
       behavior: "smooth",
-      block: "start"
+      block: "center"
     });
   };
 
-  /* PRE-PROGRAM DASHBOARD */
+  window.openRoutineFood = function () {
+    navigate("nutrition");
+  };
 
-  function preparationDashboard(status) {
-    const firstDay = new Date(
-      status.start + "T12:00:00"
-    ).getDay();
+  window.openRoutineIndependent = function () {
+    navigate("train");
 
-    const firstWorkout = PROGRAM[firstDay];
+    if (
+      typeof window.startIndependentWorkout ===
+      "function"
+    ) {
+      window.startIndependentWorkout();
+    } else {
+      scrollToElement("independentWorkouts");
+    }
+  };
 
-    const completed = PREPARATION.filter(
-      item => data.preparationChecklist[item[0]]
+  window.openRoutineRun = function () {
+    navigate("train");
+    scrollToElement("runningCoach");
+  };
+
+  /* DAILY ROUTINE DATA */
+
+  function weightCompleted(date = today()) {
+    return (data.weights || []).some(record => {
+      const weight = Number(
+        record.weight ??
+        record.value ??
+        record.lbs
+      );
+
+      return record.date === date &&
+        Number.isFinite(weight) &&
+        weight > 0;
+    });
+  }
+
+  function latestWeight(date = today()) {
+    const records = (data.weights || [])
+      .filter(record => record.date === date);
+
+    if (!records.length) return null;
+
+    const record = records[records.length - 1];
+
+    const weight = Number(
+      record.weight ??
+      record.value ??
+      record.lbs
+    );
+
+    return Number.isFinite(weight) &&
+      weight > 0
+        ? weight
+        : null;
+  }
+
+  function mobilityCompleted(type, date) {
+    if (
+      typeof window.mobilityRoutineCompleted ===
+      "function"
+    ) {
+      return window.mobilityRoutineCompleted(
+        type,
+        date
+      );
+    }
+
+    return (data.mobilityLogs || []).some(log =>
+      log.type === type &&
+      log.date === date &&
+      log.completed === true
+    );
+  }
+
+  function supplementCompleted(id, date) {
+    if (
+      typeof window.isSupplementCompleted ===
+      "function"
+    ) {
+      return window.isSupplementCompleted(
+        id,
+        date
+      );
+    }
+
+    return Array.isArray(
+      data.supplementLogs?.[date]
+    ) &&
+      data.supplementLogs[date].includes(id);
+  }
+
+  function dailyRoutineItems(date = today()) {
+    const status = programStatus(date);
+    const day = weekday(date);
+
+    const weight = latestWeight(date);
+
+    const morning = [
+      {
+        id: "weight",
+        name: "Record Bodyweight",
+        description: weight !== null
+          ? `${weight} lbs recorded`
+          : "Morning weigh-in",
+        icon: "⚖",
+        completed: weightCompleted(date),
+        action: "openRoutineWeight()",
+        button: weight !== null ? "View" : "Log"
+      },
+      {
+        id: "morningMobility",
+        name: "Morning Mobility",
+        description: "10 min · Guided routine",
+        icon: "☀",
+        completed: mobilityCompleted(
+          "morning",
+          date
+        ),
+        action: "openRoutineMobility('morning')",
+        button: "Start"
+      }
+    ];
+
+    const evening = [];
+
+    if (status.active) {
+      const workout = PROGRAM[day];
+
+      if (workout?.exercises?.length) {
+        morning.push({
+          id: "strength",
+          name: workout.name,
+          description:
+            `${workout.exercises.length} exercises` +
+            " · Scheduled training",
+          icon: "🏋",
+          completed: strengthComplete(date),
+          action: "openScheduledStrength()",
+          button: "Start",
+          override: "strength"
+        });
+      }
+
+      const run = runPrescription(
+        day,
+        status.week
+      );
+
+      if (run) {
+        morning.push({
+          id: "running",
+          name: run.name,
+          description:
+            `${run.minutes} min · ${run.intensity}`,
+          icon: "🏃",
+          completed: runningComplete(date),
+          action: "openScheduledRun()",
+          button: "Start",
+          override: "running",
+          prescription: run
+        });
+      }
+    }
+
+    const supplements =
+      typeof window.getDailySupplements === "function"
+        ? window.getDailySupplements()
+        : [
+            {
+              id: "creatine",
+              name: "Creatine Monohydrate",
+              dose: "5 g",
+              timing: "With breakfast",
+              period: "morning"
+            },
+            {
+              id: "vitamins",
+              name: "Daily Vitamins",
+              dose: "Follow product label",
+              timing: "With dinner",
+              period: "evening"
+            }
+          ];
+
+    supplements.forEach(supplement => {
+      if (!["creatine", "vitamins"].includes(
+        supplement.id
+      )) return;
+
+      const item = {
+        id: supplement.id,
+        name: supplement.name,
+        description:
+          `${supplement.dose} · ${supplement.timing}`,
+        icon: supplement.id === "creatine"
+          ? "🥄"
+          : "💊",
+        completed: supplementCompleted(
+          supplement.id,
+          date
+        ),
+        manual: true,
+        action:
+          `openRoutineSupplement('${supplement.id}')`
+      };
+
+      if (supplement.period === "evening") {
+        evening.push(item);
+      } else {
+        morning.push(item);
+      }
+    });
+
+    evening.push({
+      id: "nightlyStretching",
+      name: "Nightly Stretching",
+      description: "12 min · Guided routine",
+      icon: "☾",
+      completed: mobilityCompleted(
+        "evening",
+        date
+      ),
+      action: "openRoutineMobility('evening')",
+      button: "Start"
+    });
+
+    return { morning, evening };
+  }
+
+  function dailyRoutineStats(date = today()) {
+    const routine = dailyRoutineItems(date);
+
+    const items = [
+      ...routine.morning,
+      ...routine.evening
+    ];
+
+    const completed = items.filter(
+      item => item.completed
     ).length;
 
-    const percentage =
-      completed / PREPARATION.length * 100;
+    return {
+      date,
+      total: items.length,
+      completed,
+      percent: items.length
+        ? Math.round(completed / items.length * 100)
+        : 0,
+      allComplete:
+        items.length > 0 &&
+        completed === items.length,
+      morning: routine.morning,
+      evening: routine.evening
+    };
+  }
+
+  /* PROGRAM STATUS CARDS */
+
+  function preparationHTML(status) {
+    const completed = PREPARATION_ITEMS.filter(
+      ([key]) => data.preparationChecklist[key]
+    ).length;
 
     return `
-      <div class="card schedule-countdown">
+      <div class="card routine-program-card">
 
-        <div class="schedule-eyebrow green">
-          YOUR PROGRAM STARTS SOON
+        <div class="routine-eyebrow">
+          UPCOMING PROGRAM
         </div>
 
-        <div class="schedule-countdown-number">
+        <h2>12-Week Recomposition</h2>
+
+        <div class="routine-countdown">
           ${status.daysUntil}
+          <span>
+            ${status.daysUntil === 1 ? "day" : "days"}
+            until start
+          </span>
         </div>
 
-        <h2>
-          ${status.daysUntil === 1 ? "Day" : "Days"} to go
-        </h2>
-
         <p class="muted">
-          ${formatDate(status.start)}
+          Starts ${DAY_NAMES[weekday(status.start)]},
+          ${formatDate(status.start, true)}
         </p>
 
-        <div class="schedule-divider"></div>
-
-        <div class="schedule-eyebrow">
-          YOUR FIRST WORKOUT
-        </div>
-
-        <h2>${firstWorkout.name}</h2>
-
-        <p class="muted">
-          ${firstWorkout.run || "Strength training"}
-        </p>
-
-        <button class="full secondary"
-          onclick="previewFirstWorkout()">
+        <button class="full"
+                onclick="previewFirstWorkout()">
           Preview First Workout
         </button>
 
-      </div>
+        <details style="margin-top:16px">
 
-      <div class="card">
+          <summary>
+            Preparation Checklist
+            (${completed}/${PREPARATION_ITEMS.length})
+          </summary>
 
-        <div class="row">
-          <h2>Pre-Program Preparation</h2>
-          <strong class="green">
-            ${completed}/${PREPARATION.length}
-          </strong>
-        </div>
+          ${PREPARATION_ITEMS.map(([key, label]) => `
+            <label class="routine-prep-item">
 
-        <div class="schedule-progress">
-          <div style="width:${percentage}%"></div>
-        </div>
+              <input type="checkbox"
+                     ${data.preparationChecklist[key]
+                       ? "checked" : ""}
+                     onchange="togglePreparation('${key}')">
 
-        ${PREPARATION.map(([key, label]) => `
-          <label class="schedule-checklist-item">
+              <span>${esc(label)}</span>
 
-            <input type="checkbox"
-              ${data.preparationChecklist[key] ? "checked" : ""}
-              onchange="togglePreparation('${key}')">
+            </label>
+          `).join("")}
 
-            <span class="${
-              data.preparationChecklist[key]
-                ? "schedule-checked"
-                : ""
-            }">
-              ${label}
-            </span>
+        </details>
 
-          </label>
-        `).join("")}
-
-        <p class="muted">
-          You can log nutrition, recovery and practice workouts
-          before your official start date.
+        <p class="muted small">
+          Your daily routines and independent
+          training are available now.
         </p>
 
       </div>
     `;
   }
 
-  /* PROGRAM PROGRESS CARD */
+  function activeProgramHTML(status) {
+    const phase =
+      typeof trainingPhase === "function"
+        ? trainingPhase(status.week)
+        : "Training";
 
-  function programProgressCard(status) {
     return `
-      <div class="card">
+      <div class="card routine-program-card">
 
-        <div class="row">
-          <strong class="green">
-            Week ${status.week} of 12
-          </strong>
-
-          <span class="muted">
-            ${trainingPhase(status.week)}
-          </span>
+        <div class="routine-eyebrow">
+          12-WEEK RECOMPOSITION
         </div>
 
-        <div class="schedule-progress">
+        <div class="routine-row">
+
+          <h2>Week ${status.week} of 12</h2>
+
+          <span class="routine-phase">
+            ${esc(phase)}
+          </span>
+
+        </div>
+
+        <div class="muted small">
+          Day ${status.day} of ${PROGRAM_LENGTH}
+        </div>
+
+        <div class="routine-track">
           <div style="width:${status.percent}%"></div>
         </div>
 
-        <div class="row">
-          <span class="muted">
-            Day ${status.day} of 84
+        <div class="routine-row muted small">
+
+          <span>${formatDate(status.start)}</span>
+
+          <span>${formatDate(status.end)}</span>
+
+        </div>
+
+        ${weekday(today()) === 0 ? `
+          <p class="muted small">
+            Recovery day · Optional recreational
+            soccer, walking or complete rest.
+          </p>
+        ` : ""}
+
+      </div>
+    `;
+  }
+
+  function completedProgramHTML(status) {
+    return `
+      <div class="card routine-program-card">
+
+        <div class="routine-eyebrow">
+          PROGRAM COMPLETED
+        </div>
+
+        <h2>12-Week Recomposition</h2>
+
+        <p class="muted">
+          ${formatDate(status.start)} –
+          ${formatDate(status.end, true)}
+        </p>
+
+        <div class="routine-track">
+          <div style="width:100%"></div>
+        </div>
+
+        <button class="full"
+                onclick="navigate('progress');
+                  document.getElementById('performanceReport')
+                  ?.scrollIntoView({behavior:'smooth'})">
+          Review Program Results
+        </button>
+
+        <p class="muted small">
+          Continue your daily routines,
+          independent workouts and lifetime tracking.
+        </p>
+
+      </div>
+    `;
+  }
+
+  /* ROUTINE ITEM INTERFACE */
+
+  function runDetailsHTML(prescription) {
+    if (!prescription) return "";
+
+    return `
+      <details class="routine-run-details">
+
+        <summary>View Run Details</summary>
+
+        <div class="routine-run-info">
+
+          <div>
+            <span class="muted small">Duration</span>
+            <strong>${prescription.minutes} min</strong>
+          </div>
+
+          <div>
+            <span class="muted small">Speed</span>
+            <strong>${esc(prescription.speed)}</strong>
+          </div>
+
+          <div>
+            <span class="muted small">Incline</span>
+            <strong>${esc(prescription.incline)}</strong>
+          </div>
+
+        </div>
+
+        <p class="muted small">
+          ${esc(prescription.description)}
+        </p>
+
+        ${prescription.stages.map(stage => `
+          <div class="routine-stage-row">
+            <span>${esc(stage.name)}</span>
+            <span class="muted small">
+              ${stage.minutes} min
+            </span>
+          </div>
+        `).join("")}
+
+      </details>
+    `;
+  }
+
+  function routineItemHTML(item) {
+    const completed = item.completed;
+
+    return `
+      <div class="routine-item
+        ${completed ? "routine-item-done" : ""}
+        ${item.id === "running" ? "routine-running" : ""}">
+
+        <div class="routine-item-main">
+
+          ${item.manual ? `
+            <button class="routine-check
+                    ${completed ? "checked" : ""}"
+                    aria-label="Toggle ${esc(item.name)}"
+                    aria-pressed="${completed}"
+                    onclick="${item.action}">
+              ${completed ? "✓" : ""}
+            </button>
+          ` : `
+            <span class="routine-check
+                  ${completed ? "checked" : ""}"
+                  aria-label="${
+                    completed ? "Completed" : "Pending"
+                  }">
+              ${completed ? "✓" : ""}
+            </span>
+          `}
+
+          <div class="routine-item-text">
+
+            <strong>${esc(item.name)}</strong>
+
+            <span class="muted small">
+              ${esc(item.description)}
+            </span>
+
+          </div>
+
+          ${!item.manual ? `
+            <button class="routine-action"
+                    onclick="${item.action}">
+              ${completed && item.button !== "View"
+                ? "View"
+                : esc(item.button || "Open")}
+            </button>
+          ` : ""}
+
+        </div>
+
+        ${item.prescription
+          ? runDetailsHTML(item.prescription)
+          : ""}
+
+        ${item.override ? `
+          <details class="routine-override">
+
+            <summary>Completion Options</summary>
+
+            <button class="secondary full small"
+                    onclick="toggleSessionCompletion(
+                      '${item.override}'
+                    )">
+              ${completed
+                ? "Mark Incomplete"
+                : "Mark Complete Manually"}
+            </button>
+
+            ${typeof completionFor()[item.override]
+              === "boolean" ? `
+                <button class="secondary full small"
+                        onclick="clearSessionCompletionOverride(
+                          '${item.override}'
+                        )">
+                  Restore Automatic Tracking
+                </button>
+              ` : ""}
+
+          </details>
+        ` : ""}
+
+      </div>
+    `;
+  }
+
+  function routineSectionHTML(
+    title,
+    icon,
+    color,
+    items
+  ) {
+    const completed = items.filter(
+      item => item.completed
+    ).length;
+
+    return `
+      <div class="card routine-section"
+           style="--routine-accent:${color}">
+
+        <div class="routine-row">
+
+          <div class="routine-section-heading">
+
+            <span class="routine-section-icon">
+              ${icon}
+            </span>
+
+            <h2>${title}</h2>
+
+          </div>
+
+          <span class="muted small">
+            ${completed}/${items.length}
           </span>
 
-          <span class="muted">
-            ${Math.floor(status.percent)}% elapsed
-          </span>
+        </div>
+
+        ${items.map(routineItemHTML).join("")}
+
+      </div>
+    `;
+  }
+
+  /* DAILY COMPLETION CARD */
+
+  function routineProgressHTML(stats) {
+    return `
+      <div class="card routine-progress-card">
+
+        <div class="routine-row">
+
+          <div>
+            <h2>Daily Routine</h2>
+
+            <div class="muted small">
+              ${stats.completed} of ${stats.total}
+              activities completed
+            </div>
+          </div>
+
+          <strong class="routine-percentage">
+            ${stats.percent}%
+          </strong>
+
+        </div>
+
+        <div class="routine-track">
+          <div style="width:${stats.percent}%"></div>
+        </div>
+
+        ${stats.allComplete ? `
+          <div class="routine-success">
+            ✓ All daily activities completed!
+          </div>
+        ` : ""}
+
+      </div>
+    `;
+  }
+
+  /* QUICK ACTIONS */
+
+  function quickActionsHTML() {
+    const actions = [
+      ["⚖", "Log Weight", "openRoutineWeight()"],
+      ["🍴", "Log Food", "openRoutineFood()"],
+      ["🏋", "Start Workout", "openRoutineIndependent()"],
+      ["🏃", "Start Run", "openRoutineRun()"]
+    ];
+
+    return `
+      <div class="card">
+
+        <h2>Quick Actions</h2>
+
+        <div class="routine-quick-grid">
+
+          ${actions.map(([icon, label, action]) => `
+            <button class="routine-quick-button"
+                    onclick="${action}">
+
+              <span>${icon}</span>
+
+              <strong>${label}</strong>
+
+            </button>
+          `).join("")}
+
         </div>
 
       </div>
     `;
   }
 
-  /* STRENGTH CARD */
+  /* WEEKLY ASSESSMENT REMINDER */
 
-  function strengthCard(day, status) {
-    const workout = PROGRAM[day];
+  function weeklyReminderHTML(status) {
+    if (
+      !status.active ||
+      weekday(today()) !== 0
+    ) return "";
 
-    if (!workout.exercises.length) {
-      return `
-        <div class="card schedule-strength">
+    const completed = (data.weeklyReviews || [])
+      .some(review =>
+        Number(review.week) === status.week &&
+        (
+          !review.programStartDate ||
+          review.programStartDate === status.start
+        )
+      );
 
-          <div class="schedule-eyebrow green">
-            TODAY'S STRENGTH TRAINING
-          </div>
+    return `
+      <div class="card">
 
-          <h2>Recovery Day</h2>
-
-          <p class="muted">
-            No strength workout scheduled.
-            Enjoy your rest or recreational activity.
-          </p>
-
+        <div class="routine-eyebrow">
+          SUNDAY CHECK-IN
         </div>
-      `;
-    }
 
-    const complete = strengthComplete();
+        <h2>Weekly Review</h2>
 
-    const duration =
-      day === 1 || day === 5 ? 45 :
-      day === 3 || day === 6 ? 20 : 60;
+        <p class="muted small">
+          Review your training, nutrition and
+          progress for Week ${status.week}.
+        </p>
 
-    const sets = workout.exercises.reduce(
-      (total, exercise) =>
-        total + plannedSets(exercise, status.week),
+        <button class="full secondary"
+                onclick="navigate('progress');
+                  if(typeof window.openWeeklyAssessment
+                    === 'function'){
+                    window.openWeeklyAssessment();
+                  }else{
+                    document.getElementById('recoveryDashboard')
+                    ?.scrollIntoView({behavior:'smooth'});
+                  }">
+          ${completed
+            ? "View Weekly Review"
+            : "Complete Weekly Review"}
+        </button>
+
+      </div>
+    `;
+  }
+
+  /* INDEPENDENT ACTIVITY SUMMARY */
+
+  function independentTodayHTML() {
+    const date = today();
+
+    const sessions = (data.workoutSessions || [])
+      .filter(workout => workout.date === date);
+
+    const manualSets = (data.sets || [])
+      .filter(set =>
+        set.date === date &&
+        set.guided !== true &&
+        !set.sessionId
+      );
+
+    const runs = (data.runs || [])
+      .filter(run => run.date === date);
+
+    if (
+      !sessions.length &&
+      !manualSets.length &&
+      !runs.length
+    ) return "";
+
+    const minutes = sessions.reduce(
+      (total, workout) =>
+        total +
+        Number(workout.durationSeconds || 0) / 60,
+      0
+    );
+
+    const miles = runs.reduce(
+      (total, run) =>
+        total + Number(run.miles || 0),
       0
     );
 
     return `
-      <div class="card schedule-strength">
+      <div class="card">
 
-        <div class="row">
+        <h2>Additional Activity Today</h2>
 
-          <div class="schedule-eyebrow green">
-            TODAY'S STRENGTH TRAINING
+        <div class="routine-activity-grid">
+
+          <div>
+            <span class="muted small">
+              Independent workouts
+            </span>
+            <strong>${sessions.length}</strong>
           </div>
 
-          ${complete
-            ? '<span class="schedule-complete">✓ Complete</span>'
-            : ""}
+          <div>
+            <span class="muted small">
+              Independent training time
+            </span>
+            <strong>${Math.round(minutes)} min</strong>
+          </div>
+
+          <div>
+            <span class="muted small">
+              Manual strength sets
+            </span>
+            <strong>${manualSets.length}</strong>
+          </div>
+
+          <div>
+            <span class="muted small">
+              Total running distance
+            </span>
+            <strong>${miles.toFixed(2)} mi</strong>
+          </div>
 
         </div>
 
-        <h2>${workout.name}</h2>
-
-        <div class="schedule-metrics">
-
-          <div>
-            <span>Duration</span>
-            <strong>~${duration} min</strong>
-          </div>
-
-          <div>
-            <span>Exercises</span>
-            <strong>${workout.exercises.length}</strong>
-          </div>
-
-          <div>
-            <span>Working sets</span>
-            <strong>${sets}</strong>
-          </div>
-
-        </div>
-
-        <button class="full schedule-green-button"
-          onclick="openScheduledStrength()">
-          ${complete ? "Review Workout" : "Start Strength Workout"}
-        </button>
-
-        <button class="full secondary"
-          onclick="toggleSessionCompletion('strength')">
-          ${complete ? "Undo Completion" : "Mark Strength Complete"}
-        </button>
+        <p class="muted small">
+          Additional activity contributes to your
+          lifetime fitness history without adding
+          extra daily routine requirements.
+        </p>
 
       </div>
     `;
   }
 
-  /* RUNNING CARD */
+  /* TODAY DASHBOARD */
 
-  function runningCard(day, status) {
-    const run = runPrescription(day, status.week);
+  function renderSchedule() {
+    initializeSchedule();
 
-    if (!run) {
-      return `
-        <div class="card schedule-running">
+    const container = document.getElementById(
+      "scheduleDashboard"
+    );
 
-          <div class="schedule-eyebrow schedule-blue">
-            TODAY'S RUN
-          </div>
+    if (!container) return;
 
-          <h2>
-            ${day === 0
-              ? "Optional Recreation"
-              : "No Running Scheduled"}
-          </h2>
+    const status = programStatus();
+    const stats = dailyRoutineStats();
 
-          <p class="muted">
-            ${day === 0
-              ? "Soccer, walking, stretching or complete rest."
-              : "Focus on strength training and recovery today."}
-          </p>
+    container.innerHTML = `
 
-        </div>
-      `;
-    }
-
-    const complete = runningComplete();
-
-    return `
-      <div class="card schedule-running">
-
-        <div class="row">
-
-          <div class="schedule-eyebrow schedule-blue">
-            TODAY'S RUN
-          </div>
-
-          ${complete
-            ? '<span class="schedule-complete">✓ Complete</span>'
-            : ""}
-
-        </div>
-
-        <h2>${run.name}</h2>
-
-        <div class="schedule-metrics">
-
-          <div>
-            <span>Duration</span>
-            <strong>${run.minutes} min</strong>
-          </div>
-
-          <div>
-            <span>Intensity</span>
-            <strong>${run.intensity}</strong>
-          </div>
-
-          <div>
-            <span>Speed</span>
-            <strong>${run.speed}</strong>
-          </div>
-
-          <div>
-            <span>Incline</span>
-            <strong>${run.incline}</strong>
-          </div>
-
-        </div>
-
-        <div class="schedule-divider"></div>
-
-        <strong>Run Breakdown</strong>
-
-        ${run.stages.map(([name, minutes]) => `
-          <div class="schedule-run-stage">
-
-            <div class="row">
-              <span>${name}</span>
-              <strong>${minutes} min</strong>
-            </div>
-
-            <div class="schedule-progress blue">
-              <div style="width:${
-                minutes / run.minutes * 100
-              }%"></div>
-            </div>
-
-          </div>
-        `).join("")}
-
-        <p class="muted">
-          ${run.description}
-        </p>
-
-        <button class="full schedule-blue-button"
-          onclick="openScheduledRun()">
-          ${complete ? "Open Running Coach" : "Start Guided Run"}
-        </button>
-
-        <button class="full secondary"
-          onclick="toggleSessionCompletion('running')">
-          ${complete ? "Undo Completion" : "Mark Run Complete"}
-        </button>
-
+      <div class="routine-date">
+        ${DAY_NAMES[weekday(today())]},
+        ${formatDate(today())}
       </div>
+
+      ${status.before
+        ? preparationHTML(status)
+        : status.active
+          ? activeProgramHTML(status)
+          : completedProgramHTML(status)}
+
+      ${routineProgressHTML(stats)}
+
+      ${routineSectionHTML(
+        "Morning Routine",
+        "☀",
+        "#fbbf24",
+        stats.morning
+      )}
+
+      ${routineSectionHTML(
+        "Evening Routine",
+        "☾",
+        "#a78bfa",
+        stats.evening
+      )}
+
+      ${weeklyReminderHTML(status)}
+
+      ${quickActionsHTML()}
+
+      ${independentTodayHTML()}
+
     `;
+
+    hideDuplicateTodayCards();
+
+    renderWeeklyRunningSchedule();
   }
 
   /* WEEKLY RUNNING SCHEDULE */
 
-  function weeklyRunningSchedule(status) {
-    const week = status.before ? 1 : status.week;
-    const currentDay = new Date().getDay();
+  function renderWeeklyRunningSchedule() {
+    const container = document.getElementById(
+      "scheduleWeeklyRunning"
+    );
 
-    return `
-      <div class="card schedule-running">
+    if (!container) return;
 
-        <div class="schedule-eyebrow schedule-blue">
-          RUNNING PROGRAM
+    const status = programStatus();
+
+    if (status.finished) {
+      container.innerHTML = "";
+      return;
+    }
+
+    const week = status.active
+      ? status.week
+      : 1;
+
+    const days = [1, 2, 3, 4, 5, 6, 0];
+
+    container.innerHTML = `
+      <div class="card">
+
+        <div class="routine-eyebrow">
+          ${status.before
+            ? "PROGRAM PREVIEW"
+            : `WEEK ${week} RUNNING`}
         </div>
 
         <h2>Weekly Running Schedule</h2>
 
-        <p class="muted">
-          Week ${week} · ${trainingPhase(week)}
-          ${status.before ? " · Preview" : ""}
-        </p>
-
-        ${[1,2,3,4,5,6,0].map(day => {
+        ${days.map(day => {
           const run = runPrescription(day, week);
-          const isToday = status.active && day === currentDay;
+
+          const current =
+            status.active &&
+            weekday(today()) === day;
 
           return `
-            <div class="schedule-week-row
-              ${isToday ? "current" : ""}">
+            <div class="routine-week-row
+                 ${current ? "routine-current-day" : ""}">
 
-              <div>
+              <strong>${DAY_NAMES[day]}</strong>
 
-                <strong>
-                  ${DAY_NAMES[day]}
-                  ${isToday
-                    ? '<span class="schedule-today-label">TODAY</span>'
-                    : ""}
-                </strong>
+              <div style="text-align:right">
 
-                <div class="${run ? "schedule-blue" : "muted"}">
+                <span class="${
+                  run ? "routine-blue" : "muted"
+                }">
+
                   ${run
-                    ? run.name
+                    ? esc(run.name)
                     : day === 0
-                      ? "Optional recreation"
-                      : "No running"}
-                </div>
+                      ? "Optional activity"
+                      : "No scheduled run"}
+
+                </span>
+
+                ${run ? `
+                  <div class="muted small">
+                    ${run.minutes} min
+                  </div>
+                ` : ""}
 
               </div>
-
-              <strong>
-                ${run ? run.minutes + " min" : "—"}
-              </strong>
 
             </div>
           `;
@@ -732,298 +1461,470 @@
     `;
   }
 
-  /* COMPLETED PROGRAM */
+  /* HIDE DUPLICATE DASHBOARD ELEMENTS */
 
-  function finishedDashboard(status) {
-    return `
-      <div class="card schedule-countdown">
+  function hideDuplicateTodayCards() {
+    const todayPage =
+      document.getElementById("today");
 
-        <div class="schedule-eyebrow green">
-          PROGRAM FINISHED
-        </div>
+    if (!todayPage) return;
 
-        <div class="schedule-countdown-number">12</div>
+    [
+      "todayNutritionUpgrade",
+      "todayRecovery",
+      "mobilityToday"
+    ].forEach(id => {
+      const element =
+        document.getElementById(id);
 
-        <h2>Weeks Completed</h2>
+      if (element) {
+        element.style.display = "none";
+      }
+    });
 
-        <p class="muted">
-          Your scheduled training period ended on
-          ${formatDate(status.end)}.
-        </p>
+    const oldWorkout =
+      document.getElementById("todayWorkout")
+        ?.closest(".card");
 
-        <div class="schedule-divider"></div>
-
-        <p>
-          Review your strength, running, body composition
-          and nutrition results before planning your
-          next training cycle.
-        </p>
-
-        <button class="full schedule-green-button"
-          onclick="navigate('progress')">
-          Review My Progress
-        </button>
-
-        <p class="muted">
-          Your existing records are preserved.
-          You can continue logging workouts and nutrition.
-        </p>
-
-      </div>
-    `;
-  }
-
-  /* DASHBOARD RENDERING */
-
-  function renderSchedule() {
-    initializeSchedule();
-
-    const status = programStatus();
-    const dashboard = $("scheduleDashboard");
-    const weekly = $("scheduleWeeklyRunning");
-
-    if (!dashboard || !weekly) return;
-
-    if (status.before) {
-      dashboard.innerHTML = preparationDashboard(status);
-    } else if (status.finished) {
-      dashboard.innerHTML = finishedDashboard(status);
-    } else {
-      const day = new Date().getDay();
-
-      dashboard.innerHTML =
-        programProgressCard(status) +
-        strengthCard(day, status) +
-        runningCard(day, status);
+    if (
+      oldWorkout &&
+      !oldWorkout.contains(
+        document.getElementById("scheduleDashboard")
+      )
+    ) {
+      oldWorkout.style.display = "none";
     }
 
-    weekly.innerHTML = status.finished
-      ? ""
-      : weeklyRunningSchedule(status);
+    /*
+      Hide legacy duplicate cards only when their
+      headings identify them unambiguously.
+
+      Do not hide nutrition logging, progress
+      records, settings or backup reminders.
+    */
+
+    Array.from(
+      todayPage.querySelectorAll(".card")
+    ).forEach(card => {
+      if (
+        card.closest("#scheduleDashboard") ||
+        card.closest("#pwaBackupReminder") ||
+        card.closest("#pwaUpdateBanner")
+      ) return;
+
+      const heading = card.querySelector(
+        "h2,h3"
+      )?.textContent.trim().toLowerCase();
+
+      if (!heading) return;
+
+      const duplicateHeadings = [
+        "today's workout",
+        "today’s workout",
+        "daily recovery",
+        "daily recovery assessment",
+        "daily mobility & stretching",
+        "daily supplements",
+        "daily meals",
+        "daily hydration"
+      ];
+
+      if (duplicateHeadings.includes(heading)) {
+        card.style.display = "none";
+      }
+    });
   }
 
   /* STYLING */
 
-  const scheduleStyle = document.createElement("style");
+  const style = document.createElement("style");
 
-  scheduleStyle.textContent = `
+  style.textContent = `
 
-    #scheduleDashboard .card,
-    #scheduleWeeklyRunning .card {
-      margin-bottom: 16px;
+    #scheduleDashboard {
+      scroll-margin-top: 20px;
     }
 
-    #scheduleDashboard h2,
-    #scheduleWeeklyRunning h2 {
-      margin-top: 10px;
-      margin-bottom: 12px;
+    .routine-date {
+      font-size: 13px;
+      color: var(--muted,#94a3b8);
+      margin: 8px 0 16px;
     }
 
-    .schedule-eyebrow {
+    .routine-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .routine-eyebrow {
+      color: #4ade80;
       font-size: 11px;
       font-weight: 700;
-      letter-spacing: 1.2px;
-      color: var(--muted, #94a3b8);
+      letter-spacing: 1.3px;
+      margin-bottom: 8px;
     }
 
-    .schedule-blue {
-      color: #60a5fa !important;
+    .routine-program-card {
+      background: linear-gradient(
+        145deg,#172c25,#1c222b
+      );
+      border-color: #28523b;
     }
 
-    .schedule-strength {
-      border-top: 3px solid #4ade80 !important;
-    }
-
-    .schedule-running {
-      border-top: 3px solid #60a5fa !important;
-    }
-
-    .schedule-countdown {
-      text-align: center;
-      border-top: 3px solid #4ade80 !important;
-    }
-
-    .schedule-countdown-number {
-      font-size: 76px;
-      line-height: 1.15;
+    .routine-countdown {
+      font-size: 52px;
       font-weight: 800;
       color: #4ade80;
-      margin-top: 16px;
-    }
-
-    .schedule-divider {
-      height: 1px;
-      background: var(--border, #303844);
-      margin: 18px 0;
-    }
-
-    .schedule-metrics {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-      margin: 16px 0;
-    }
-
-    .schedule-metrics > div {
-      background: rgba(148, 163, 184, 0.07);
-      border-radius: 10px;
-      padding: 12px;
-    }
-
-    .schedule-metrics span {
-      display: block;
-      font-size: 11px;
-      color: var(--muted, #94a3b8);
-      margin-bottom: 5px;
-    }
-
-    .schedule-metrics strong {
-      font-size: 16px;
-      line-height: 1.4;
-    }
-
-    .schedule-progress {
-      height: 6px;
-      border-radius: 20px;
-      background: #303844;
-      overflow: hidden;
-      margin: 10px 0;
-    }
-
-    .schedule-progress > div {
-      height: 100%;
-      background: #4ade80;
-      border-radius: 20px;
-      transition: width .25s ease;
-    }
-
-    .schedule-progress.blue > div {
-      background: #60a5fa;
-    }
-
-    .schedule-run-stage {
       margin: 15px 0;
-      font-size: 13px;
+      line-height: 1;
     }
 
-    .schedule-green-button {
-      background: #4ade80 !important;
-      color: #102419 !important;
-      font-weight: 700;
-    }
-
-    .schedule-blue-button {
-      background: #60a5fa !important;
-      color: #101318 !important;
-      font-weight: 700;
-    }
-
-    #scheduleDashboard button {
+    .routine-countdown span {
+      font-size: 15px;
+      font-weight: 500;
+      color: #a7b8ad;
+      display: block;
       margin-top: 8px;
     }
 
-    .schedule-complete {
-      color: #4ade80;
+    .routine-phase {
       font-size: 11px;
-      font-weight: 700;
-      white-space: nowrap;
+      color: #86efac;
+      background: #254735;
+      padding: 6px 9px;
+      border-radius: 7px;
+      text-transform: capitalize;
+      text-align: center;
     }
 
-    .schedule-checklist-item {
-      display: flex !important;
+    .routine-track {
+      background: #303844;
+      height: 8px;
+      border-radius: 20px;
+      overflow: hidden;
+      margin: 15px 0;
+    }
+
+    .routine-track > div {
+      height: 100%;
+      border-radius: 20px;
+      background: #4ade80;
+      transition: width .25s ease;
+    }
+
+    .routine-percentage {
+      color: #4ade80;
+      font-size: 30px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .routine-success {
+      color: #4ade80;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .routine-section-heading {
+      display: flex;
       align-items: center;
-      gap: 12px;
-      padding: 13px 0;
-      border-bottom: 1px solid var(--border, #303844);
-      cursor: pointer;
-      font-size: 14px;
+      gap: 10px;
     }
 
-    .schedule-checklist-item input {
+    .routine-section-heading h2 {
+      margin: 0;
+    }
+
+    .routine-section-icon {
+      color: var(--routine-accent);
+      font-size: 26px;
+      line-height: 1;
+    }
+
+    .routine-item {
+      border-bottom: 1px solid
+        var(--border,#303844);
+      padding: 15px 0;
+    }
+
+    .routine-item:last-child {
+      border-bottom: none;
+      padding-bottom: 4px;
+    }
+
+    .routine-item-main {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+
+    .routine-item-text {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .routine-item-text strong {
+      font-size: 14px;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+
+    .routine-item-text .small {
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .routine-check {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 25px;
+      height: 25px;
+      min-width: 25px;
+      padding: 0 !important;
+      border-radius: 7px;
+      border: 2px solid #64748b;
+      color: transparent;
+      background: transparent;
+      box-sizing: border-box;
+      font-size: 16px;
+    }
+
+    .routine-check.checked {
+      color: #102419;
+      background: #4ade80;
+      border-color: #4ade80;
+    }
+
+    .routine-action {
+      background: #303844;
+      color: #f1f5f9;
+      padding: 10px 12px;
+      border: none;
+      border-radius: 9px;
+      font-size: 12px;
+      min-width: 56px;
+      margin: 0;
+    }
+
+    .routine-item-done .routine-item-text strong {
+      color: #86efac;
+    }
+
+    .routine-running .routine-action {
+      background: #233b56;
+      color: #93c5fd;
+    }
+
+    .routine-running:not(.routine-item-done)
+      .routine-item-text strong {
+      color: #93c5fd;
+    }
+
+    .routine-run-details,
+    .routine-override {
+      margin: 10px 0 0 36px;
+      font-size: 12px;
+      color: var(--muted,#94a3b8);
+    }
+
+    .routine-run-details summary,
+    .routine-override summary {
+      cursor: pointer;
+    }
+
+    .routine-run-info {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .routine-run-info > div {
+      padding: 10px;
+      background: #11161d;
+      border-radius: 8px;
+    }
+
+    .routine-run-info strong {
+      display: block;
+      color: #93c5fd;
+      margin-top: 5px;
+      font-size: 13px;
+    }
+
+    .routine-stage-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 0;
+      border-bottom: 1px solid #303844;
+    }
+
+    .routine-override button {
+      margin-top: 10px;
+    }
+
+    .routine-prep-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      padding: 10px 0;
+    }
+
+    .routine-prep-item input {
       width: 20px !important;
       height: 20px !important;
-      flex: 0 0 20px;
+      flex-shrink: 0;
       accent-color: #4ade80;
       margin: 0;
     }
 
-    .schedule-checked {
-      text-decoration: line-through;
-      color: var(--muted, #94a3b8);
+    .routine-quick-grid,
+    .routine-activity-grid {
+      display: grid;
+      grid-template-columns:
+        repeat(2,minmax(0,1fr));
+      gap: 10px;
+      margin-top: 12px;
     }
 
-    .schedule-week-row {
+    .routine-quick-button {
       display: flex;
-      justify-content: space-between;
+      flex-direction: column;
       align-items: center;
-      gap: 12px;
-      padding: 14px 10px;
-      border-bottom: 1px solid var(--border, #303844);
+      justify-content: center;
+      gap: 8px;
+      min-height: 85px;
+      padding: 15px 8px;
+      background: #303844;
+      color: #f1f5f9;
+      border-radius: 12px;
+      border: none;
+      margin: 0;
+    }
+
+    .routine-quick-button span {
+      font-size: 24px;
+    }
+
+    .routine-quick-button strong {
       font-size: 13px;
     }
 
-    .schedule-week-row:last-child {
-      border-bottom: none;
-    }
-
-    .schedule-week-row.current {
-      background: rgba(96, 165, 250, 0.09);
+    .routine-activity-grid > div {
+      padding: 12px;
       border-radius: 10px;
+      background: #11161d;
     }
 
-    .schedule-week-row > div > div {
-      margin-top: 4px;
-      font-size: 12px;
+    .routine-activity-grid strong {
+      display: block;
+      font-size: 20px;
+      color: #4ade80;
+      margin-top: 7px;
     }
 
-    .schedule-today-label {
-      font-size: 9px;
-      color: #60a5fa;
-      margin-left: 6px;
-      letter-spacing: .5px;
+    .routine-week-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 6px;
+      border-bottom: 1px solid #303844;
+      font-size: 13px;
+    }
+
+    .routine-current-day {
+      background: rgba(74,222,128,.07);
+      border-radius: 8px;
+    }
+
+    .routine-blue {
+      color: #93c5fd;
+    }
+
+    #todayNutritionUpgrade,
+    #todayRecovery,
+    #mobilityToday {
+      display: none !important;
     }
 
   `;
 
-  document.head.appendChild(scheduleStyle);
+  document.head.appendChild(style);
 
-  /* INITIALIZATION */
+  /* MODULE INSTALLATION */
 
   function installSchedule() {
     initializeSchedule();
 
-    const todayPage = $("today");
-    const trainPage = $("train");
+    const todayPage =
+      document.getElementById("today");
 
-    if (!todayPage || !trainPage) return;
+    const trainPage =
+      document.getElementById("train");
 
-    const dashboard = document.createElement("div");
-    dashboard.id = "scheduleDashboard";
+    if (
+      todayPage &&
+      !document.getElementById("scheduleDashboard")
+    ) {
+      const container =
+        document.createElement("div");
 
-    const oldWorkout = $("todayWorkout")?.closest(".card");
+      container.id = "scheduleDashboard";
 
-    if (oldWorkout) {
-      oldWorkout.before(dashboard);
-      oldWorkout.style.display = "none";
-    } else {
-      todayPage.querySelector("h1")?.after(dashboard);
+      const oldWorkout =
+        document.getElementById("todayWorkout")
+          ?.closest(".card");
+
+      if (oldWorkout) {
+        oldWorkout.before(container);
+        oldWorkout.style.display = "none";
+      } else {
+        const heading =
+          todayPage.querySelector("h1");
+
+        if (heading) {
+          heading.after(container);
+        } else {
+          todayPage.prepend(container);
+        }
+      }
     }
 
-    const weekly = document.createElement("div");
-    weekly.id = "scheduleWeeklyRunning";
+    if (
+      trainPage &&
+      !document.getElementById(
+        "scheduleWeeklyRunning"
+      )
+    ) {
+      const container =
+        document.createElement("div");
 
-    const guided = $("guidedWorkout");
+      container.id = "scheduleWeeklyRunning";
 
-    if (guided) {
-      guided.before(weekly);
-    } else {
-      trainPage.querySelector("h1")?.after(weekly);
+      const guided =
+        document.getElementById("guidedWorkout");
+
+      if (guided) {
+        guided.before(container);
+      } else {
+        trainPage.appendChild(container);
+      }
     }
 
     const previousRender = render;
 
-    render = function () {
-      previousRender.apply(this, arguments);
+    render = function (...args) {
+      previousRender.apply(this, args);
+
+      initializeSchedule();
       renderSchedule();
     };
 
@@ -1031,39 +1932,60 @@
 
     navigate = function (page) {
       previousNavigate(page);
-      renderSchedule();
-    };
 
-    document.addEventListener(
-      "visibilitychange",
-      function () {
-        if (!document.hidden) {
-          renderSchedule();
-        }
-      }
-    );
-
-    let lastDate = today();
-
-    setInterval(function () {
-      const currentDate = today();
-
-      if (currentDate !== lastDate) {
-        lastDate = currentDate;
+      if (
+        page === "today" ||
+        page === "train"
+      ) {
         renderSchedule();
       }
-    }, 30000);
+    };
+
+    save();
 
     renderSchedule();
   }
 
-  /* SHARED FUNCTIONS FOR OTHER MODULES */
+  /* AUTOMATIC DATE REFRESH */
+
+  function checkDateChange() {
+    const currentDate = today();
+
+    if (currentDate === lastDate) return;
+
+    lastDate = currentDate;
+
+    render();
+  }
+
+  setInterval(checkDateChange, 30000);
+
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (document.visibilityState === "visible") {
+        checkDateChange();
+        renderSchedule();
+      }
+    }
+  );
+
+  /* SHARED MODULE FUNCTIONS */
 
   window.programStatus = programStatus;
+
   window.isProgramDate = isProgramDate;
+
   window.runPrescription = runPrescription;
+
   window.strengthComplete = strengthComplete;
+
   window.runningComplete = runningComplete;
+
+  window.getDailyRoutineItems = dailyRoutineItems;
+
+  window.getDailyRoutineStats = dailyRoutineStats;
+
   window.renderSchedule = renderSchedule;
 
   installSchedule();
