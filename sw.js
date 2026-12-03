@@ -2,7 +2,7 @@
 /* Fitness Tracker V8.0 — Service Worker */
 
 const CACHE_PREFIX = "fitness-tracker-";
-const CACHE_NAME = CACHE_PREFIX + "v8.0.0";
+const CACHE_NAME = CACHE_PREFIX + "v8.1.0";
 
 const APP_FILES = [
   "./",
