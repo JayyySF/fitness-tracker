@@ -1,2788 +1,2237 @@
 
-/* Fitness Tracker V7.0 — Comprehensive Performance Report */
+/* Fitness Tracker — Performance Reports V8.2 */
 
-(() => {
+(function () {
   "use strict";
 
-  const VERSION = "7.0";
+  const VERSION = "8.2.0";
+  const DAY_MS = 86400000;
+
+  let reportPeriod = "program";
+  let customStart = "";
+  let customEnd = "";
+  let includeRawData = true;
 
   const BASELINE = {
     age: 30,
     sex: "Male",
     heightInches: 70,
-    weight: 162,
+    startingWeight: 162,
     goal: "Body recomposition",
-    bench: 150,
-    squat: 135,
-    deadlift: 150,
+    estimatedBenchMax: 150,
+    estimatedSquatMax: 135,
+    estimatedDeadliftMax: 150,
     estimatedMileMinutes: 7.5,
     estimatedHalfMarathonMinutes: 150,
-    plannedWorkoutsPerWeek: 6,
-    plannedRunsPerWeek: 4,
-    workoutMinutes: 60,
-    calories: 2500,
-    protein: 170,
-    carbs: 286,
-    fat: 75
+    workoutsPerWeek: 6,
+    runsPerWeek: 4
   };
 
-  const round = (n, d = 1) =>
-    Number(Number(n).toFixed(d));
+  /* GENERAL HELPERS */
 
-  const numeric = n =>
-    n !== null &&
-    n !== undefined &&
-    n !== "" &&
-    Number.isFinite(Number(n));
-
-  const positive = n =>
-    numeric(n) && Number(n) > 0;
-
-  const sum = (items, fn) =>
-    items.reduce(
-      (total, item) => total + fn(item), 0
-    );
-
-  const avg = items => {
-    const values = items
-      .filter(numeric)
-      .map(Number);
-
-    return values.length
-      ? sum(values, n => n) / values.length
-      : null;
-  };
-
-  const esc = input => String(input ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-
-  const collection = key =>
-    Array.isArray(data[key]) ? data[key] : [];
-
-  function addDays(date, days) {
-    const d = new Date(date + "T12:00:00");
-    d.setDate(d.getDate() + days);
-    return dateKey(d);
+  function records(key) {
+    return Array.isArray(data[key]) ? data[key] : [];
   }
 
-  function daysBetween(a, b) {
-    return Math.round(
-      (
-        new Date(b + "T12:00:00") -
-        new Date(a + "T12:00:00")
-      ) / 86400000
+  function safe(value) {
+    return escapeHTML(String(value ?? ""));
+  }
+
+  function numeric(value) {
+    if (
+      value === null ||
+      value === undefined ||
+      value === ""
+    ) return null;
+
+    const n = Number(value);
+
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function round(value, decimals = 2) {
+    if (value === null || !Number.isFinite(value)) {
+      return null;
+    }
+
+    return Number(value.toFixed(decimals));
+  }
+
+  function average(values) {
+    const valid = values
+      .map(numeric)
+      .filter(value => value !== null);
+
+    return valid.length
+      ? valid.reduce((a, b) => a + b, 0) / valid.length
+      : null;
+  }
+
+  function sum(items, key) {
+    return items.reduce(
+      (total, item) => total + (numeric(item[key]) ?? 0),
+      0
     );
+  }
+
+  function percentage(numerator, denominator) {
+    return denominator > 0
+      ? round(numerator / denominator * 100, 1)
+      : null;
+  }
+
+  function format(value, decimals = 0) {
+    if (value === null || !Number.isFinite(value)) {
+      return "—";
+    }
+
+    return value.toLocaleString("en-US", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals
+    });
+  }
+
+  function signed(value, decimals = 1) {
+    if (value === null || !Number.isFinite(value)) {
+      return "—";
+    }
+
+    return (value > 0 ? "+" : "") +
+      format(value, decimals);
+  }
+
+  function addDays(date, days) {
+    return new Date(
+      Date.parse(date + "T00:00:00Z") +
+      days * DAY_MS
+    ).toISOString().slice(0, 10);
+  }
+
+  function dayCount(start, end) {
+    if (end < start) return 0;
+
+    return Math.floor(
+      (Date.parse(end) - Date.parse(start)) / DAY_MS
+    ) + 1;
   }
 
   function formatDate(date) {
     if (!date) return "—";
 
-    return new Date(
-      date + "T12:00:00"
-    ).toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-      year: "numeric"
-    });
+    return new Date(date + "T12:00:00")
+      .toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric"
+      });
   }
 
-  function signed(n, suffix = "") {
-    if (!numeric(n)) return "—";
-
-    return (Number(n) > 0 ? "+" : "") +
-      round(n) + suffix;
+  function uniqueDays(items) {
+    return [...new Set(
+      items.map(item => item.date).filter(Boolean)
+    )];
   }
 
-  function display(n, suffix = "", decimals = 1) {
-    return numeric(n)
-      ? round(n, decimals) + suffix
-      : "—";
-  }
-
-  function percent(a, b) {
-    return b > 0
-      ? round(a / b * 100)
-      : null;
-  }
-
-  function pace(minutes, miles) {
-    if (!positive(minutes) || !positive(miles)) {
-      return null;
-    }
-
-    const seconds = Math.round(
-      minutes / miles * 60
-    );
-
-    return Math.floor(seconds / 60) + ":" +
-      String(seconds % 60).padStart(2, "0");
-  }
-
-  function period() {
-    const start =
-      data.settings.startDate || today();
-
-    const plannedEnd = addDays(start, 83);
-
-    const end = today() < plannedEnd
-      ? today()
-      : plannedEnd;
-
-    const elapsedDays = Math.max(
-      0,
-      Math.min(
-        84,
-        daysBetween(start, end) + 1
-      )
-    );
-
-    return {
-      start,
-      end,
-      plannedEnd,
-      elapsedDays,
-      elapsedWeeks: round(elapsedDays / 7, 2),
-      complete: elapsedDays >= 84,
-      calendarProgress: percent(elapsedDays, 84)
-    };
-  }
-
-  function entryDate(entry) {
-    return typeof entry === "string"
-      ? entry.slice(0, 10)
-      : entry?.date;
-  }
-
-  function inPeriod(entry, p) {
-    const date = entryDate(entry);
-
-    return Boolean(
-      date &&
-      date >= p.start &&
-      date <= p.end
-    );
-  }
-
-  function entries(key, p) {
-    return collection(key)
-      .filter(entry => inPeriod(entry, p));
-  }
-
-  function sorted(items) {
-    return items.slice().sort(
-      (a, b) =>
-        String(entryDate(a)).localeCompare(
-          String(entryDate(b))
-        )
-    );
-  }
-
-  function dailyValues(items, getter) {
-    const grouped = {};
+  function groupByDate(items) {
+    const groups = {};
 
     items.forEach(item => {
-      const val = getter(item);
+      if (!item.date) return;
 
-      if (!numeric(val)) return;
-
-      const date = entryDate(item);
-
-      if (!grouped[date]) {
-        grouped[date] = [];
+      if (!groups[item.date]) {
+        groups[item.date] = [];
       }
 
-      grouped[date].push(Number(val));
+      groups[item.date].push(item);
     });
 
-    return Object.entries(grouped)
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([date, values]) => ({
-        date,
-        value: round(avg(values), 2)
-      }));
+    return groups;
   }
 
-  function firstLast(points) {
-    if (!points.length) {
+  function sortByDate(items) {
+    return [...items].sort(
+      (a, b) => String(a.date).localeCompare(String(b.date))
+    );
+  }
+
+  function earliestRecord() {
+    const dates = [];
+
+    [
+      "sets",
+      "runs",
+      "foods",
+      "weights",
+      "measurements",
+      "recoveryLogs",
+      "supplementLogs",
+      "weeklyReviews"
+    ].forEach(key => {
+      records(key).forEach(item => {
+        if (item.date && item.date <= today()) {
+          dates.push(item.date);
+        }
+      });
+    });
+
+    Object.keys(data.water || {}).forEach(date => {
+      if (
+        /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+        date <= today()
+      ) {
+        dates.push(date);
+      }
+    });
+
+    return dates.length
+      ? dates.sort()[0]
+      : today();
+  }
+
+  /* REPORT DATE RANGES */
+
+  function getReportRange() {
+    const current = today();
+
+    if (reportPeriod === "program") {
+      const start = data.settings.startDate;
+      const end = addDays(start, 83);
+
       return {
-        first: null,
-        last: null,
-        change: null,
-        count: 0
+        type: "program",
+        name: "12-Week Recomposition Program",
+        start,
+        end,
+        effectiveEnd: end < current ? end : current,
+        totalDays: 84
       };
     }
 
-    const first = points[0];
-    const last = points[points.length - 1];
+    if (reportPeriod === "custom") {
+      const start = customStart || earliestRecord();
+      const end = customEnd || current;
+
+      return {
+        type: "custom",
+        name: "Custom Fitness Report",
+        start,
+        end,
+        effectiveEnd: end < current ? end : current,
+        totalDays: dayCount(start, end)
+      };
+    }
+
+    const start = earliestRecord();
 
     return {
-      first,
-      last,
-      change: round(last.value - first.value, 2),
-      count: points.length
+      type: "lifetime",
+      name: "Lifetime Fitness Report",
+      start,
+      end: current,
+      effectiveEnd: current,
+      totalDays: dayCount(start, current)
     };
   }
 
-  function bodySummary(p) {
-    const weights = dailyValues(
-      entries("weights", p),
-      w => w.weight ?? w.value
-    ).filter(w => w.value > 0);
+  function inRange(date, range) {
+    return Boolean(
+      date &&
+      date >= range.start &&
+      date <= range.effectiveEnd
+    );
+  }
 
-    const startingWeight = Number(
-      data.settings.startWeight || BASELINE.weight
+  function filtered(key, range) {
+    return records(key).filter(
+      item => inRange(item.date, range)
+    );
+  }
+
+  function programReviews(range) {
+    return records("weeklyReviews").filter(entry => {
+      if (range.type !== "program") {
+        return inRange(entry.date, range);
+      }
+
+      if (entry.programStartDate) {
+        return entry.programStartDate === range.start &&
+          Number(entry.week) >= 1 &&
+          Number(entry.week) <= 12 &&
+          entry.date <= today() &&
+          (!entry.weekStartDate ||
+            entry.weekStartDate <= range.effectiveEnd);
+      }
+
+      return inRange(entry.date, range);
+    });
+  }
+
+  /* STRENGTH PERFORMANCE */
+
+  function weightedSet(set) {
+    return Number(set.weight) > 0 &&
+      Number(set.reps) > 0 &&
+      (!set.unit || set.unit === "reps");
+  }
+
+  function estimatedMax(set) {
+    if (!weightedSet(set)) return null;
+
+    const weight = Number(set.weight);
+    const reps = Number(set.reps);
+
+    if (reps > 12) return null;
+    if (reps === 1) return weight;
+
+    return weight * (1 + reps / 30);
+  }
+
+  function volume(sets) {
+    return sets.filter(weightedSet).reduce(
+      (total, set) =>
+        total + Number(set.weight) * Number(set.reps),
+      0
+    );
+  }
+
+  function bestEstimate(sets) {
+    const values = sets
+      .map(estimatedMax)
+      .filter(value => value !== null);
+
+    return values.length ? Math.max(...values) : null;
+  }
+
+  function exerciseSummary(sets, name) {
+    const history = sortByDate(
+      sets.filter(set => set.exercise === name)
     );
 
-    const latest = weights.length
-      ? weights[weights.length - 1]
+    const groups = groupByDate(history);
+    const dates = Object.keys(groups).sort();
+
+    const weighted = history.some(weightedSet);
+
+    const sessions = dates.map(date => {
+      const session = groups[date];
+
+      const best = weighted
+        ? bestEstimate(session)
+        : Math.max(
+            ...session.map(set => Number(set.reps) || 0)
+          );
+
+      return {
+        date,
+        sets: session.length,
+        volume: round(volume(session)),
+        performance: round(best)
+      };
+    }).filter(session => session.performance !== null);
+
+    const first = sessions[0]?.performance ?? null;
+
+    const latest =
+      sessions[sessions.length - 1]?.performance ?? null;
+
+    const best = sessions.length
+      ? Math.max(...sessions.map(item => item.performance))
       : null;
 
-    const firstWeek = weights.filter(w =>
-      w.date <= addDays(p.start, 6)
-    );
-
-    const lastWeek = weights.filter(w =>
-      w.date >= addDays(p.end, -6)
-    );
-
-    const firstAverage = avg(
-      firstWeek.map(w => w.value)
-    );
-
-    const lastAverage = avg(
-      lastWeek.map(w => w.value)
-    );
-
-    const measurementFields = [
-      ["waist", "Waist"],
-      ["chest", "Chest"],
-      ["arm", "Arm"],
-      ["arms", "Arms"],
-      ["hips", "Hips"],
-      ["thigh", "Thigh"],
-      ["thighs", "Thighs"],
-      ["bodyFat", "Body fat"],
-      ["bodyFatPercent", "Body fat percentage"]
-    ];
-
-    const measurements = entries(
-      "measurements", p
-    );
-
-    const trends = measurementFields
-      .map(([key, label]) => {
-        const points = dailyValues(
-          measurements,
-          m => m[key]
-        ).filter(m => m.value > 0);
-
-        return {
-          key,
-          label,
-          unit: key.startsWith("bodyFat")
-            ? "%"
-            : "in",
-          ...firstLast(points),
-          points
-        };
-      })
-      .filter(m => m.count > 0);
+    const heaviest = history
+      .filter(weightedSet)
+      .sort((a, b) =>
+        Number(b.weight) - Number(a.weight) ||
+        Number(b.reps) - Number(a.reps)
+      )[0];
 
     return {
-      startingWeight,
-      latestWeight: latest?.value ?? null,
-      latestWeightDate: latest?.date ?? null,
-      changeFromStartingWeight: latest
-        ? round(latest.value - startingWeight, 2)
-        : null,
-      firstSevenDayAverage: firstAverage === null
-        ? null
-        : round(firstAverage, 2),
-      lastSevenDayAverage: lastAverage === null
-        ? null
-        : round(lastAverage, 2),
-      averageWeightChange:
-        firstAverage !== null &&
-        lastAverage !== null &&
-        p.elapsedDays >= 14
-          ? round(lastAverage - firstAverage, 2)
+      exercise: name,
+      totalSets: history.length,
+      trainingDays: dates.length,
+      totalVolume: round(volume(history)),
+      performanceType: weighted
+        ? "Estimated 1RM"
+        : "Best reps or hold duration",
+      unit: weighted
+        ? "lb"
+        : history[0]?.unit || "reps",
+      firstPerformance: first,
+      latestPerformance: latest,
+      bestPerformance: best,
+      improvementPercent:
+        first !== null &&
+        latest !== null &&
+        first > 0 &&
+        sessions.length >= 2
+          ? percentage(latest - first, first)
           : null,
-      firstWeekWeighIns: firstWeek.length,
-      lastWeekWeighIns: lastWeek.length,
-      totalWeighInDays: weights.length,
-      weightHistory: weights,
-      measurements: trends
+      heaviestSet: heaviest
+        ? {
+            date: heaviest.date,
+            weight: Number(heaviest.weight),
+            reps: Number(heaviest.reps)
+          }
+        : null,
+      averageRIR: round(
+        average(history.map(set => set.rir))
+      ),
+      sessions
     };
   }
 
-  function exerciseName(s) {
-    return String(
-      s.exercise || s.name || "Unknown"
-    ).trim();
-  }
-
-  function weightedSet(s) {
-    const unit = String(
-      s.unit || "lb"
-    ).toLowerCase().trim();
-
-    return positive(s.weight) &&
-      positive(s.reps) &&
-      [
-        "lb", "lbs", "pound", "pounds",
-        "kg", "kgs"
-      ].includes(unit);
-  }
-
-  function weightLbs(s) {
-    const unit = String(
-      s.unit || "lb"
-    ).toLowerCase();
-
-    return Number(s.weight) *
-      (["kg", "kgs"].includes(unit)
-        ? 2.20462
-        : 1);
-  }
-
-  function e1rm(s) {
-    if (!weightedSet(s)) return null;
-
-    const reps = Number(s.reps);
-    const weight = weightLbs(s);
-
-    if (reps < 1 || reps > 12) return null;
-
-    return reps === 1
-      ? weight
-      : weight * (1 + reps / 30);
-  }
-
-  function mainLift(name) {
-    const n = name.toLowerCase();
-
-    if (
-      /incline|decline|dumbbell|machine|smith|romanian|rdl|front squat|goblet|split squat|trap bar|sumo/.test(n) ||
-      /\bdb\b/.test(n)
-    ) return null;
-
-    if (
-      n === "bench" ||
-      n.includes("bench press")
-    ) return "bench";
-
-    if (
-      n === "squat" ||
-      n.includes("back squat") ||
-      n.includes("barbell squat")
-    ) return "squat";
-
-    if (
-      n === "deadlift" ||
-      n.includes("conventional deadlift") ||
-      n === "barbell deadlift"
-    ) return "deadlift";
-
-    return null;
-  }
-
-  function bestSet(items) {
-    const valid = items
-      .map(s => ({set: s, max: e1rm(s)}))
-      .filter(s => s.max !== null)
-      .sort((a, b) => b.max - a.max);
-
-    if (!valid.length) return null;
-
-    const best = valid[0];
-
-    return {
-      date: best.set.date,
-      exercise: exerciseName(best.set),
-      weight: round(weightLbs(best.set), 2),
-      reps: Number(best.set.reps),
-      estimated1RM: round(best.max, 2)
-    };
-  }
-
-  function strengthSummary(p) {
-    const all = entries("sets", p);
-    const sets = all.filter(weightedSet);
-
-    const names = [...new Set(
-      sets.map(exerciseName)
+  function strengthSummary(sets) {
+    const exercises = [...new Set(
+      sets.map(set => set.exercise).filter(Boolean)
     )].sort();
 
-    const exercises = names.map(name => {
-      const matching = sorted(
-        sets.filter(s =>
-          exerciseName(s) === name
-        )
-      );
-
-      const firstDate = matching[0].date;
-      const lastDate =
-        matching[matching.length - 1].date;
-
-      const first = bestSet(
-        matching.filter(s =>
-          s.date === firstDate
-        )
-      );
-
-      const last = bestSet(
-        matching.filter(s =>
-          s.date === lastDate
-        )
-      );
-
-      const best = bestSet(matching);
-
-      return {
-        exercise: name,
-        sets: matching.length,
-        sessions: new Set(
-          matching.map(s => s.date)
-        ).size,
-        totalReps: sum(
-          matching, s => Number(s.reps)
-        ),
-        volumeLbs: round(sum(
-          matching,
-          s => weightLbs(s) * Number(s.reps)
-        )),
-        firstSessionBest: first,
-        latestSessionBest: last,
-        personalBest: best,
-        changeInEstimatedMax:
-          first && last && firstDate !== lastDate
-            ? round(
-                last.estimated1RM -
-                first.estimated1RM
-              )
-            : null
-      };
-    });
-
-    const main = [
-      ["bench", "Bench press"],
-      ["squat", "Squat"],
-      ["deadlift", "Deadlift"]
-    ].map(([key, label]) => {
-      const matching = sorted(
-        sets.filter(s =>
-          mainLift(exerciseName(s)) === key
-        )
-      );
-
-      const best = bestSet(matching);
-
-      const latestDate = matching.length
-        ? matching[matching.length - 1].date
-        : null;
-
-      const latest = latestDate
-        ? bestSet(
-            matching.filter(s =>
-              s.date === latestDate
-            )
-          )
-        : null;
-
-      const baseline = BASELINE[key];
-
-      return {
-        key,
-        exercise: label,
-        baselineEstimatedMax: baseline,
-        latestEstimatedMax:
-          latest?.estimated1RM ?? null,
-        bestEstimatedMax:
-          best?.estimated1RM ?? null,
-        bestSet: best,
-        latestSet: latest,
-        bestChangeLbs: best
-          ? round(best.estimated1RM - baseline)
-          : null,
-        bestChangePercent: best
-          ? percent(
-              best.estimated1RM - baseline,
-              baseline
-            )
-          : null
-      };
-    });
-
     return {
-      totalLoggedSets: all.length,
-      weightedSets: sets.length,
-      totalWeightedReps: sum(
-        sets, s => Number(s.reps)
+      trainingDays: uniqueDays(sets).length,
+      totalSets: sets.length,
+      totalVolume: round(volume(sets)),
+      guidedSets: sets.filter(
+        set => set.guided === true
+      ).length,
+      manualSets: sets.filter(
+        set => set.guided !== true
+      ).length,
+      exercises: exercises.map(
+        name => exerciseSummary(sets, name)
       ),
-      totalVolumeLbs: round(sum(
-        sets,
-        s => weightLbs(s) * Number(s.reps)
-      )),
-      liftingDays: new Set(
-        all.map(s => s.date)
-      ).size,
-      mainLifts: main,
-      exercises
+      primaryLifts: [
+        "Bench Press",
+        "Squat",
+        "Deadlift"
+      ].map(name => exerciseSummary(sets, name))
     };
   }
 
-  function runTotals(runs) {
-    const miles = sum(
-      runs, r => Number(r.miles)
+  /* RUNNING PERFORMANCE */
+
+  function paceValue(run) {
+    const miles = numeric(run.miles);
+    const minutes = numeric(run.minutes);
+
+    return miles !== null &&
+      minutes !== null &&
+      miles > 0 &&
+      minutes > 0
+        ? minutes / miles
+        : null;
+  }
+
+  function formatPace(value) {
+    if (value === null || !Number.isFinite(value)) {
+      return "—";
+    }
+
+    const seconds = Math.round(value * 60);
+
+    return Math.floor(seconds / 60) + ":" +
+      String(seconds % 60).padStart(2, "0") + "/mi";
+  }
+
+  function runningSummary(runs) {
+    const valid = runs.filter(
+      run => paceValue(run) !== null
     );
 
-    const minutes = sum(
-      runs, r => Number(r.minutes)
-    );
+    const miles = sum(valid, "miles");
+    const minutes = sum(valid, "minutes");
+
+    const longest = [...valid].sort(
+      (a, b) => Number(b.miles) - Number(a.miles)
+    )[0];
+
+    const fastest = [...valid].sort(
+      (a, b) => paceValue(a) - paceValue(b)
+    )[0];
+
+    const types = [...new Set(
+      runs.map(run => run.type || "Unspecified")
+    )];
 
     return {
       sessions: runs.length,
-      miles: round(miles, 2),
-      minutes: round(minutes, 2),
-      averagePace: pace(minutes, miles),
-      averageHeartRate: avg(
-        runs.map(r => r.heartRate)
-          .filter(positive)
+      runningDays: uniqueDays(runs).length,
+      totalMiles: round(miles),
+      totalMinutes: round(minutes),
+      averagePaceMinutesPerMile: miles > 0
+        ? round(minutes / miles, 4)
+        : null,
+      averageHeartRate: round(
+        average(runs.map(run => run.heartRate)), 1
       ),
-      averageRPE: avg(
-        runs.map(r => r.rpe)
-          .filter(positive)
-      )
+      averageRPE: round(
+        average(runs.map(run => run.rpe)), 1
+      ),
+      longestRun: longest
+        ? {
+            date: longest.date,
+            miles: Number(longest.miles),
+            minutes: Number(longest.minutes)
+          }
+        : null,
+      fastestSession: fastest
+        ? {
+            date: fastest.date,
+            miles: Number(fastest.miles),
+            minutes: Number(fastest.minutes),
+            pace: round(paceValue(fastest), 4)
+          }
+        : null,
+      guidedSessions: runs.filter(
+        run => run.guided === true
+      ).length,
+      byType: types.map(type => {
+        const group = runs.filter(
+          run => (run.type || "Unspecified") === type
+        );
+
+        const usable = group.filter(
+          run => paceValue(run) !== null
+        );
+
+        const distance = sum(usable, "miles");
+        const duration = sum(usable, "minutes");
+
+        return {
+          type,
+          sessions: group.length,
+          miles: round(distance),
+          minutes: round(duration),
+          averagePace: distance > 0
+            ? round(duration / distance, 4)
+            : null,
+          averageHeartRate: round(
+            average(group.map(run => run.heartRate)), 1
+          )
+        };
+      })
     };
   }
 
-  function runningSummary(p) {
-    const runs = sorted(
-      entries("runs", p).filter(r =>
-        positive(r.minutes) &&
-        positive(r.miles)
+  /* BODY COMPOSITION */
+
+  function weightValue(item) {
+    return numeric(
+      item.weight ?? item.value ?? item.lbs
+    );
+  }
+
+  function weightSummary(weights) {
+    const groups = groupByDate(weights);
+
+    const points = Object.keys(groups).sort().map(date => ({
+      date,
+      weight: round(
+        average(groups[date].map(weightValue))
       )
+    })).filter(item => item.weight !== null);
+
+    const first = points[0] || null;
+    const last = points[points.length - 1] || null;
+
+    const firstWindow = first
+      ? points.filter(
+          point => point.date <= addDays(first.date, 6)
+        )
+      : [];
+
+    const lastWindow = last
+      ? points.filter(
+          point => point.date >= addDays(last.date, -6)
+        )
+      : [];
+
+    const firstAverage = average(
+      firstWindow.map(point => point.weight)
     );
 
-    const types = [...new Set(
-      runs.map(r => r.type || "Other")
-    )].sort();
+    const lastAverage = average(
+      lastWindow.map(point => point.weight)
+    );
 
-    const byType = types.map(type => {
-      const matching = runs.filter(r =>
-        (r.type || "Other") === type
-      );
-
-      const first = matching[0];
-      const last = matching[matching.length - 1];
-
-      return {
-        type,
-        ...runTotals(matching),
-        firstRun: {
-          date: first.date,
-          minutes: first.minutes,
-          miles: first.miles,
-          pace: pace(first.minutes, first.miles),
-          heartRate: first.heartRate ?? null,
-          rpe: first.rpe ?? null
-        },
-        latestRun: {
-          date: last.date,
-          minutes: last.minutes,
-          miles: last.miles,
-          pace: pace(last.minutes, last.miles),
-          heartRate: last.heartRate ?? null,
-          rpe: last.rpe ?? null
-        }
-      };
-    });
+    const independentWindows = first &&
+      last &&
+      addDays(first.date, 6) < addDays(last.date, -6);
 
     return {
-      ...runTotals(runs),
-      guidedRuns: runs.filter(r => r.guided).length,
-      runningDays: new Set(
-        runs.map(r => r.date)
-      ).size,
-      byType
+      weighIns: weights.length,
+      daysRecorded: points.length,
+      firstWeight: first?.weight ?? null,
+      latestWeight: last?.weight ?? null,
+      firstDate: first?.date ?? null,
+      latestDate: last?.date ?? null,
+      weightChange: points.length >= 2
+        ? round(last.weight - first.weight)
+        : null,
+      firstSevenDayAverage: round(firstAverage),
+      lastSevenDayAverage: round(lastAverage),
+      firstWindowDays: firstWindow.length,
+      lastWindowDays: lastWindow.length,
+      rollingAverageChange:
+        independentWindows &&
+        firstAverage !== null &&
+        lastAverage !== null
+          ? round(lastAverage - firstAverage)
+          : null,
+      dailyWeights: points
     };
   }
 
-  function nutritionSummary(p) {
-    const foods = entries("foods", p);
+  function measurementSummary(measurements) {
+    const sorted = sortByDate(measurements);
 
-    const dates = [...new Set(
-      foods.map(f => f.date)
-    )].sort();
+    const fields = [
+      "waist",
+      "chest",
+      "arms",
+      "arm",
+      "thighs",
+      "thigh",
+      "hips",
+      "neck",
+      "shoulders",
+      "bodyFat"
+    ];
 
-    const targets = {
-      calories: Number(
-        data.settings.calories || BASELINE.calories
-      ),
-      protein: Number(
-        data.settings.protein || BASELINE.protein
-      ),
-      carbs: Number(
-        data.settings.carbs || BASELINE.carbs
-      ),
-      fat: Number(
-        data.settings.fat || BASELINE.fat
-      )
-    };
-
-    const daily = dates.map(date => {
-      const matching = foods.filter(
-        f => f.date === date
+    return fields.map(field => {
+      const values = sorted.map(item => ({
+        date: item.date,
+        value: numeric(item[field])
+      })).filter(
+        item => item.value !== null && item.value > 0
       );
+
+      if (!values.length) return null;
+
+      const first = values[0];
+      const last = values[values.length - 1];
 
       return {
-        date,
-        calories: round(sum(
-          matching,
-          f => Number(f.calories ?? f.kcal) || 0
-        )),
-        protein: round(sum(
-          matching,
-          f => Number(f.protein) || 0
-        )),
-        carbs: round(sum(
-          matching,
-          f => Number(f.carbs) || 0
-        )),
-        fat: round(sum(
-          matching,
-          f => Number(f.fat) || 0
-        ))
+        measurement: field,
+        unit: field === "bodyFat"
+          ? "percent"
+          : "inches",
+        first: first.value,
+        latest: last.value,
+        change: values.length >= 2
+          ? round(last.value - first.value)
+          : null,
+        firstDate: first.date,
+        latestDate: last.date,
+        entries: values.length
       };
-    });
+    }).filter(Boolean);
+  }
 
-    // Exclude today because the food log
-    // may still be incomplete.
+  /* NUTRITION */
 
-    const previousDays = daily.filter(
-      d => d.date < today()
+  function nutritionSummary(foods, range) {
+    const groups = groupByDate(foods);
+
+    const daily = Object.keys(groups)
+      .sort()
+      .filter(date => date < today())
+      .map(date => ({
+        date,
+        calories: round(sum(groups[date], "calories")),
+        protein: round(sum(groups[date], "protein")),
+        carbs: round(sum(groups[date], "carbs")),
+        fat: round(sum(groups[date], "fat"))
+      }));
+
+    const targets = {
+      calories: numeric(data.settings.calories),
+      protein: numeric(data.settings.protein),
+      carbs: numeric(data.settings.carbs),
+      fat: numeric(data.settings.fat)
+    };
+
+    const elapsedEnd = range.effectiveEnd < today()
+      ? range.effectiveEnd
+      : addDays(today(), -1);
+
+    const elapsedDays = dayCount(
+      range.start,
+      elapsedEnd
     );
 
-    const averages = {};
-
-    Object.keys(targets).forEach(key => {
-      const value = avg(
-        previousDays.map(d => d[key])
-      );
-
-      averages[key] = value === null
-        ? null
-        : round(value);
-    });
-
-    const calorieDays = previousDays.filter(d =>
-      d.calories >= targets.calories * 0.9 &&
-      d.calories <= targets.calories * 1.1
+    const calorieDays = daily.filter(day =>
+      targets.calories > 0 &&
+      Math.abs(day.calories - targets.calories) <=
+      targets.calories * 0.10
     ).length;
 
-    const proteinDays = previousDays.filter(d =>
-      d.protein >= targets.protein
+    const proteinDays = daily.filter(day =>
+      targets.protein > 0 &&
+      day.protein >= targets.protein
     ).length;
-
-    const eligibleDays = Math.max(
-      0,
-      p.elapsedDays - (p.end === today() ? 1 : 0)
-    );
 
     return {
       targets,
-      averages,
       foodEntries: foods.length,
       loggedDays: daily.length,
-      analyzedDays: previousDays.length,
-      eligibleDays,
-      loggingPercent: percent(
-        previousDays.length,
-        eligibleDays
+      elapsedDays,
+      loggingConsistency: percentage(
+        daily.length, elapsedDays
       ),
-      calorieTargetDays: calorieDays,
-      calorieAdherencePercent: percent(
-        calorieDays,
-        previousDays.length
+      averageCalories: round(
+        average(daily.map(day => day.calories)), 1
       ),
-      proteinTargetDays: proteinDays,
-      proteinAdherencePercent: percent(
-        proteinDays,
-        previousDays.length
+      averageProtein: round(
+        average(daily.map(day => day.protein)), 1
       ),
-      dailyTotals: daily,
-      notes: [
-        "Unlogged days are not counted as zero.",
-        "Logged days may contain incomplete meals.",
-        "Today is excluded from adherence averages.",
-        "Current targets are applied retrospectively."
-      ]
-    };
-  }
-
-  function consistencySummary(p) {
-    const completed = new Set(
-      entries("completed", p)
-        .map(entryDate)
-    );
-
-    const runs = new Set(
-      entries("runs", p)
-        .filter(r =>
-          positive(r.minutes) &&
-          positive(r.miles)
-        )
-        .map(r => r.date)
-    );
-
-    const plannedWorkouts = [];
-    const plannedRuns = [];
-
-    // Exclude today's incomplete schedule
-    // from adherence calculations.
-
-    const cutoff = p.end === today()
-      ? addDays(p.end, -1)
-      : p.end;
-
-    for (
-      let i = 0;
-      i < p.elapsedDays;
-      i++
-    ) {
-      const date = addDays(p.start, i);
-
-      if (date > cutoff) break;
-
-      const day = new Date(
-        date + "T12:00:00"
-      ).getDay();
-
-      if (day !== 0) {
-        plannedWorkouts.push(date);
-      }
-
-      if ([1, 3, 5, 6].includes(day)) {
-        plannedRuns.push(date);
-      }
-    }
-
-    const workoutsDone = plannedWorkouts.filter(
-      d => completed.has(d)
-    ).length;
-
-    const runsDone = plannedRuns.filter(
-      d => runs.has(d)
-    ).length;
-
-    return {
-      plannedWorkouts: plannedWorkouts.length,
-      completedScheduledWorkouts: workoutsDone,
-      workoutAdherencePercent: percent(
-        workoutsDone,
-        plannedWorkouts.length
+      averageCarbs: round(
+        average(daily.map(day => day.carbs)), 1
       ),
-      plannedRuns: plannedRuns.length,
-      completedScheduledRunDays: runsDone,
-      runningAdherencePercent: percent(
-        runsDone,
-        plannedRuns.length
+      averageFat: round(
+        average(daily.map(day => day.fat)), 1
       ),
-      allMarkedWorkoutDays: completed.size,
-      notes: [
-        "Monday through Saturday are training days.",
-        "Monday, Wednesday, Friday and Saturday are running days.",
-        "Sunday is optional recovery or recreation.",
-        "Rescheduled sessions may not count toward scheduled-day adherence.",
-        "Today's schedule is excluded."
-      ]
-    };
-  }
-
-  function recoverySummary(p) {
-    const logs = sorted(
-      entries("recoveryLogs", p)
-    );
-
-    const reviews = collection("weeklyReviews")
-      .filter(r =>
-        Number(r.week) >= 1 &&
-        Number(r.week) <= 12
-      )
-      .slice()
-      .sort((a, b) => a.week - b.week);
-
-    const fields = [
-      "sleepHours",
-      "energy",
-      "sleepQuality",
-      "soreness",
-      "stress",
-      "motivation",
-      "restingHR",
-      "hrv",
-      "recoveryScore"
-    ];
-
-    const averages = {};
-
-    fields.forEach(key => {
-      const val = avg(
-        logs.map(l => l[key])
-      );
-
-      averages[key] = val === null
-        ? null
-        : round(val, 2);
-    });
-
-    return {
-      dailyCheckIns: logs.length,
-      weeklyAssessments: reviews.length,
-      averages,
-      lowRecoveryDays: logs.filter(l =>
-        numeric(l.recoveryScore) &&
-        Number(l.recoveryScore) < 60
-      ).length,
-      highRecoveryDays: logs.filter(l =>
-        numeric(l.recoveryScore) &&
-        Number(l.recoveryScore) >= 80
-      ).length,
-      weeklyReviews: reviews,
-      notes: [
-        "Recovery scores are subjective wellness heuristics.",
-        "Optional HR and HRV values are manually entered.",
-        "Weekly reviews are identified by program week."
-      ]
-    };
-  }
-
-  function hydrationSummary(p) {
-    const water = data.water || {};
-
-    const daily = Object.entries(water)
-      .filter(([date]) =>
-        date >= p.start &&
-        date <= p.end
-      )
-      .map(([date, amount]) => ({
-        date,
-        ounces: numeric(amount)
-          ? Number(amount)
-          : Number(
-              amount?.ounces ?? amount?.oz
-            )
-      }))
-      .filter(w =>
-        numeric(w.ounces) && w.ounces >= 0
-      )
-      .sort((a, b) =>
-        a.date.localeCompare(b.date)
-      );
-
-    const target = Number(
-      data.waterGoal ||
-      data.settings.waterGoal ||
-      100
-    );
-
-    const previousDays = daily.filter(
-      d => d.date < today()
-    );
-
-    const average = avg(
-      previousDays.map(d => d.ounces)
-    );
-
-    const hit = previousDays.filter(
-      d => d.ounces >= target
-    ).length;
-
-    return {
-      targetOunces: target,
-      loggedDays: daily.length,
-      averageOunces: average === null
-        ? null
-        : round(average),
-      targetDays: hit,
-      adherencePercent: percent(
-        hit,
-        previousDays.length
-      ),
+      calorieAdherence: targets.calories > 0
+        ? percentage(calorieDays, daily.length)
+        : null,
+      proteinAdherence: targets.protein > 0
+        ? percentage(proteinDays, daily.length)
+        : null,
       daily
     };
   }
 
-  function supplementSummary(p) {
-    const logs = entries("supplementLogs", p);
+  /* RECOVERY */
 
+  function recoverySummary(logs) {
     return {
-      configuredSupplements:
-        data.supplements || [],
-      loggedEntries: logs.length,
-      loggedDays: new Set(
-        logs.map(l => l.date)
-      ).size,
-      logs
+      assessments: logs.length,
+      averageSleepHours: round(
+        average(logs.map(item => item.sleepHours))
+      ),
+      averageRecoveryScore: round(
+        average(logs.map(item => item.recoveryScore)), 1
+      ),
+      averageEnergy: round(
+        average(logs.map(item => item.energy))
+      ),
+      averageSleepQuality: round(
+        average(logs.map(item => item.sleepQuality))
+      ),
+      averageSoreness: round(
+        average(logs.map(item => item.soreness))
+      ),
+      averageStress: round(
+        average(logs.map(item => item.stress))
+      ),
+      averageMotivation: round(
+        average(logs.map(item => item.motivation))
+      ),
+      averageRestingHR: round(
+        average(logs.map(item => item.restingHR)), 1
+      ),
+      averageHRV: round(
+        average(logs.map(item => item.hrv)), 1
+      ),
+      notes: logs.filter(item => item.notes).map(item => ({
+        date: item.date,
+        notes: item.notes
+      }))
     };
   }
 
-  function weeklyBreakdown(p) {
-    const weeks = Math.min(
-      12,
-      Math.ceil(p.elapsedDays / 7)
-    );
+  /* HYDRATION & SUPPLEMENTS */
 
-    return Array.from(
-      {length: weeks},
-      (_, i) => {
-        const start = addDays(
-          p.start, i * 7
-        );
+  function hydrationSummary(range) {
+    const entries = Object.entries(data.water || {})
+      .filter(([date]) => inRange(date, range))
+      .filter(([date]) => date < today())
+      .map(([date, value]) => ({
+        date,
+        ounces: numeric(
+          typeof value === "object" && value !== null
+            ? value.ounces ?? value.amount
+            : value
+        )
+      }))
+      .filter(item => item.ounces !== null);
 
-        const plannedEnd = addDays(start, 6);
+    const goal = numeric(
+      data.waterGoal ?? data.settings.waterGoal
+    ) ?? 100;
 
-        const end = plannedEnd > p.end
-          ? p.end
-          : plannedEnd;
-
-        const weekPeriod = {
-          start,
-          end,
-          elapsedDays: daysBetween(start, end) + 1
-        };
-
-        const sets = entries(
-          "sets", weekPeriod
-        ).filter(weightedSet);
-
-        const runs = entries(
-          "runs", weekPeriod
-        ).filter(r =>
-          positive(r.minutes) &&
-          positive(r.miles)
-        );
-
-        const weights = dailyValues(
-          entries("weights", weekPeriod),
-          w => w.weight ?? w.value
-        ).filter(w => w.value > 0);
-
-        const nutrition =
-          nutritionSummary(weekPeriod);
-
-        const recovery =
-          recoverySummary(weekPeriod);
-
-        const consistency =
-          consistencySummary(weekPeriod);
-
-        return {
-          week: i + 1,
-          start,
-          end,
-          weightedSets: sets.length,
-          liftingVolumeLbs: round(sum(
-            sets,
-            s => weightLbs(s) * Number(s.reps)
-          )),
-          workoutsCompleted:
-            consistency.completedScheduledWorkouts,
-          workoutsPlanned:
-            consistency.plannedWorkouts,
-          running: runTotals(runs),
-          averageWeight: avg(
-            weights.map(w => w.value)
-          ),
-          averageCalories:
-            nutrition.averages.calories,
-          averageProtein:
-            nutrition.averages.protein,
-          nutritionDays:
-            nutrition.analyzedDays,
-          averageSleep:
-            recovery.averages.sleepHours,
-          averageRecovery:
-            recovery.averages.recoveryScore,
-          recoveryDays:
-            recovery.dailyCheckIns,
-          weeklyAssessment:
-            collection("weeklyReviews").find(
-              r => Number(r.week) === i + 1
-            ) || null
-        };
-      }
-    );
+    return {
+      dailyGoalOunces: goal,
+      daysLogged: entries.length,
+      averageOunces: round(
+        average(entries.map(item => item.ounces)), 1
+      ),
+      goalAdherence: percentage(
+        entries.filter(item => item.ounces >= goal).length,
+        entries.length
+      ),
+      daily: entries
+    };
   }
 
-  function qualitySummary(report) {
-    const issues = [];
+  function supplementSummary(range) {
+    const logs = filtered("supplementLogs", range);
 
-    if (report.body.totalWeighInDays < 2) {
-      issues.push(
-        "Insufficient weight history to establish a trend."
-      );
-    }
+    return {
+      recordedEntries: logs.length,
+      daysLogged: uniqueDays(logs).length,
+      configuredSupplements: data.supplements || []
+    };
+  }
 
-    if (
-      report.body.firstWeekWeighIns < 3 ||
-      report.body.lastWeekWeighIns < 3
+  /* TRAINING CONSISTENCY */
+
+  function consistencySummary(sets, runs, range) {
+    const strengthDays = uniqueDays(sets);
+    const runningDays = uniqueDays(runs);
+
+    const activeDays = new Set([
+      ...strengthDays,
+      ...runningDays
+    ]);
+
+    const elapsedDays = dayCount(
+      range.start,
+      range.effectiveEnd
+    );
+
+    const result = {
+      elapsedDays,
+      strengthDays: strengthDays.length,
+      runningDays: runningDays.length,
+      activeDays: activeDays.size,
+      activeDayPercentage: percentage(
+        activeDays.size, elapsedDays
+      ),
+      programAdherence: null
+    };
+
+    if (range.type !== "program") return result;
+
+    let scheduledStrength = 0;
+    let completedStrength = 0;
+    let scheduledRunning = 0;
+    let completedRunning = 0;
+    let scheduledDays = 0;
+    let fullyCompletedDays = 0;
+
+    for (
+      let date = range.start;
+      date <= range.effectiveEnd;
+      date = addDays(date, 1)
     ) {
-      issues.push(
-        "Limited first-week or last-week weigh-ins."
-      );
-    }
+      const weekday = new Date(
+        date + "T12:00:00"
+      ).getDay();
 
-    if (!report.body.measurements.length) {
-      issues.push(
-        "No body measurements recorded."
-      );
-    }
+      const strengthRequired = weekday !== 0;
+      const runningRequired =
+        [1, 3, 5, 6].includes(weekday);
 
-    if (!report.strength.weightedSets) {
-      issues.push(
-        "No weighted lifting sets recorded."
-      );
-    }
+      const strengthDone =
+        typeof window.strengthComplete === "function"
+          ? window.strengthComplete(date)
+          : strengthDays.includes(date);
 
-    report.strength.mainLifts.forEach(lift => {
-      if (lift.bestEstimatedMax === null) {
-        issues.push(
-          "No qualifying sets for " + lift.exercise + "."
-        );
+      const runningDone =
+        typeof window.runningComplete === "function"
+          ? window.runningComplete(date)
+          : runningDays.includes(date);
+
+      if (strengthRequired) {
+        scheduledStrength++;
+
+        if (strengthDone) completedStrength++;
       }
+
+      if (runningRequired) {
+        scheduledRunning++;
+
+        if (runningDone) completedRunning++;
+      }
+
+      if (strengthRequired || runningRequired) {
+        scheduledDays++;
+
+        if (
+          (!strengthRequired || strengthDone) &&
+          (!runningRequired || runningDone)
+        ) {
+          fullyCompletedDays++;
+        }
+      }
+    }
+
+    result.programAdherence = {
+      scheduledStrength,
+      completedStrength,
+      strengthPercentage: percentage(
+        completedStrength, scheduledStrength
+      ),
+      scheduledRunning,
+      completedRunning,
+      runningPercentage: percentage(
+        completedRunning, scheduledRunning
+      ),
+      scheduledDays,
+      fullyCompletedDays,
+      overallPercentage: percentage(
+        fullyCompletedDays, scheduledDays
+      )
+    };
+
+    return result;
+  }
+
+  /* WEEKLY PROGRAM BREAKDOWN */
+
+  function weeklyBreakdown(range) {
+    if (range.type !== "program") return [];
+
+    return Array.from({length: 12}, (_, index) => {
+      const week = index + 1;
+
+      const start = addDays(
+        range.start,
+        index * 7
+      );
+
+      const end = addDays(start, 6);
+
+      const weeklyRange = {
+        type: "program",
+        start,
+        end,
+        effectiveEnd:
+          end < range.effectiveEnd
+            ? end
+            : range.effectiveEnd
+      };
+
+      const sets = filtered("sets", weeklyRange);
+      const runs = filtered("runs", weeklyRange);
+      const foods = filtered("foods", weeklyRange);
+      const weights = filtered("weights", weeklyRange);
+      const recovery = filtered(
+        "recoveryLogs", weeklyRange
+      );
+
+      const nutrition = nutritionSummary(
+        foods, weeklyRange
+      );
+
+      const running = runningSummary(runs);
+      const bodyweight = weightSummary(weights);
+      const wellness = recoverySummary(recovery);
+
+      const review = programReviews(range).find(
+        item => Number(item.week) === week
+      );
+
+      return {
+        week,
+        start,
+        end,
+        status: start > today()
+          ? "Upcoming"
+          : end < today()
+            ? "Elapsed"
+            : "In progress",
+        strengthDays: uniqueDays(sets).length,
+        strengthSets: sets.length,
+        liftingVolume: round(volume(sets)),
+        runningSessions: runs.length,
+        runningMiles: running.totalMiles,
+        averageRunningPace:
+          running.averagePaceMinutesPerMile,
+        averageWeight: round(
+          average(
+            bodyweight.dailyWeights.map(item => item.weight)
+          )
+        ),
+        averageCalories: nutrition.averageCalories,
+        averageProtein: nutrition.averageProtein,
+        nutritionDays: nutrition.loggedDays,
+        averageSleep: wellness.averageSleepHours,
+        averageRecovery: wellness.averageRecoveryScore,
+        weeklyReview: review || null
+      };
     });
-
-    if (!report.running.sessions) {
-      issues.push(
-        "No qualifying running sessions recorded."
-      );
-    }
-
-    if (
-      report.nutrition.loggingPercent === null ||
-      report.nutrition.loggingPercent < 70
-    ) {
-      issues.push(
-        "Nutrition logging coverage is limited."
-      );
-    }
-
-    if (
-      report.recovery.dailyCheckIns <
-      report.period.elapsedDays / 2
-    ) {
-      issues.push(
-        "Recovery data covers fewer than half of elapsed days."
-      );
-    }
-
-    if (!report.period.complete) {
-      issues.push(
-        "This is an interim report; the 12-week period is not finished."
-      );
-    }
-
-    return {
-      issues,
-      limitations: [
-        "Initial strength benchmarks are self-reported estimates.",
-        "Estimated 1RM uses the Epley formula for sets of 1–12 reps.",
-        "Lifting volume uses weight as logged without doubling dumbbell weights.",
-        "Running pace may include warm-up, recovery and cooldown stages.",
-        "Nutrition adherence is based on logged intake, not verified consumption.",
-        "Weight changes alone cannot establish fat loss or muscle gain.",
-        "Weekly assessment snapshots are separate from regular measurement logs.",
-        "Recovery scores are not clinically validated readiness measurements."
-      ]
-    };
   }
 
-  function buildReport(includeRaw = true) {
-    const p = period();
+  /* REPORT GENERATOR */
+
+  function buildReport(raw = includeRawData) {
+    const range = getReportRange();
+
+    const sets = filtered("sets", range);
+    const runs = filtered("runs", range);
+    const foods = filtered("foods", range);
+    const weights = filtered("weights", range);
+    const measurements = filtered(
+      "measurements", range
+    );
+    const recovery = filtered(
+      "recoveryLogs", range
+    );
+    const reviews = programReviews(range);
 
     const report = {
-      reportType:
-        "12-Week Fitness Performance Analysis",
       reportVersion: VERSION,
       generatedAt: new Date().toISOString(),
-      profile: {
-        ageAtProgramStart: BASELINE.age,
-        sex: BASELINE.sex,
-        heightInches: BASELINE.heightInches,
-        goal: BASELINE.goal,
-        startingActivity: "Mostly sedentary",
-        liftingExperience: "Returning lifter",
-        runningExperience: "Previous marathon finisher",
-        workoutTime: "Morning before breakfast"
+      reportType: range.type,
+      reportName: range.name,
+      dateRange: range,
+
+      program: {
+        name: "12-Week Recomposition",
+        startDate: data.settings.startDate,
+        endDate: addDays(data.settings.startDate, 83),
+        durationWeeks: 12
       },
-      initialBenchmarks: {
+
+      originalProfile: {
         ...BASELINE,
-        weight: Number(
-          data.settings.startWeight ||
-          BASELINE.weight
-        )
+        configuredStartingWeight:
+          numeric(data.settings.startWeight),
+        baselineNote:
+          "Original profile and estimated lifts are " +
+          "user-reported, not verified test results."
       },
-      period: p,
-      currentSettings: {
-        ...data.settings
+
+      strength: strengthSummary(sets),
+      running: runningSummary(runs),
+
+      bodyComposition: {
+        bodyweight: weightSummary(weights),
+        measurements: measurementSummary(measurements)
       },
-      body: bodySummary(p),
-      strength: strengthSummary(p),
-      running: runningSummary(p),
-      nutrition: nutritionSummary(p),
-      consistency: consistencySummary(p),
-      recovery: recoverySummary(p),
-      hydration: hydrationSummary(p),
-      supplements: supplementSummary(p),
-      weeklyBreakdown: weeklyBreakdown(p),
-      analysisInstructions: [
-        "Evaluate body recomposition using weight averages, waist measurements and strength trends together.",
-        "Compare estimated strength changes while accounting for exercise selection and repetitions.",
-        "Compare similar running workouts rather than treating all pace changes as fitness changes.",
-        "Evaluate calorie and protein adherence and identify incomplete logging.",
-        "Assess recovery, sleep, soreness, hunger and workout difficulty.",
-        "Identify likely limiting factors without overstating causation.",
-        "Recommend calorie and macro adjustments only when supported by the data.",
-        "Build the next 12-week program around strength, athleticism and body recomposition.",
-        "Retain a six-day schedule of approximately 60 minutes per workout unless changes are warranted.",
-        "Explain the reasoning behind any proposed adjustments."
+
+      nutrition: nutritionSummary(foods, range),
+      recovery: recoverySummary(recovery),
+      hydration: hydrationSummary(range),
+      supplements: supplementSummary(range),
+
+      consistency: consistencySummary(
+        sets, runs, range
+      ),
+
+      weeklyBreakdown: weeklyBreakdown(range),
+      weeklyAssessments: reviews,
+
+      interpretationNotes: [
+        "All activity is retained regardless of program status.",
+        "Program reports include dated activity within the program period.",
+        "Independent workouts during the program are included.",
+        "Estimated one-rep maximums use the Epley formula for 1–12 reps.",
+        "Lifting volume uses recorded weight multiplied by repetitions.",
+        "Bodyweight exercises are excluded from weighted volume.",
+        "Dumbbell weights are counted as logged, not doubled.",
+        "Running pace may include warm-ups and cooldowns.",
+        "Fastest session pace is not a verified race or mile record.",
+        "Nutrition averages exclude today and unlogged days.",
+        "Historical nutrition adherence uses current configured targets.",
+        "Recovery scores are subjective wellness estimates.",
+        "Missing data is not assumed to represent zero activity.",
+        "Scheduled adherence includes today's scheduled sessions.",
+        "Weekly reviews may be saved after their corresponding week."
       ]
     };
 
-    report.dataQuality = qualitySummary(report);
-
-    if (includeRaw) {
-      // Include all original records so that
-      // analysis can independently verify
-      // the calculated summaries.
-
-      report.rawData = JSON.parse(
-        JSON.stringify(data)
-      );
+    if (raw) {
+      report.rawData = {
+        sets,
+        runs,
+        foods,
+        weights,
+        measurements,
+        recoveryLogs: recovery,
+        weeklyReviews: reviews,
+        supplementLogs: filtered(
+          "supplementLogs", range
+        ),
+        checkIns: filtered("checkIns", range),
+        water: Object.fromEntries(
+          Object.entries(data.water || {}).filter(
+            ([date]) => inRange(date, range)
+          )
+        ),
+        sessionCompletion: Object.fromEntries(
+          Object.entries(data.sessionCompletion || {}).filter(
+            ([date]) => inRange(date, range)
+          )
+        )
+      };
     }
 
     return report;
   }
 
-  function metric(label, value, detail = "") {
-    return `
-      <div class="rp-metric">
-        <div class="rp-label">
-          ${esc(label)}
-        </div>
+  /* HUMAN-READABLE REPORT */
 
-        <div class="rp-value">
-          ${esc(value)}
-        </div>
+  function buildTextReport(report) {
+    const r = report;
+    const w = r.bodyComposition.bodyweight;
+    const n = r.nutrition;
+    const c = r.consistency;
+    const recovery = r.recovery;
+    const running = r.running;
 
-        ${detail
-          ? `<div class="rp-detail">
-              ${esc(detail)}
-            </div>`
-          : ""}
-      </div>
-    `;
-  }
+    const lines = [
+      "FITNESS PERFORMANCE REPORT",
+      "==========================",
+      "",
+      r.reportName,
+      formatDate(r.dateRange.start) + " – " +
+        formatDate(r.dateRange.end),
+      "Generated: " + r.generatedAt,
+      "",
+      "TRAINING OVERVIEW",
+      "-----------------",
+      "Active days: " + c.activeDays,
+      "Strength training days: " + c.strengthDays,
+      "Strength sets: " + r.strength.totalSets,
+      "Lifting volume: " +
+        format(r.strength.totalVolume) + " lb",
+      "Running sessions: " + running.sessions,
+      "Running distance: " +
+        format(running.totalMiles, 2) + " miles",
+      "",
+      "BODY COMPOSITION",
+      "----------------",
+      "First recorded weight: " +
+        format(w.firstWeight, 1) + " lb",
+      "Latest recorded weight: " +
+        format(w.latestWeight, 1) + " lb",
+      "Weight change: " +
+        signed(w.weightChange) + " lb",
+      "First 7-day average: " +
+        format(w.firstSevenDayAverage, 1) + " lb",
+      "Latest 7-day average: " +
+        format(w.lastSevenDayAverage, 1) + " lb",
+      "Average weight change: " +
+        signed(w.rollingAverageChange) + " lb",
+      "",
+      "STRENGTH PERFORMANCE",
+      "--------------------"
+    ];
 
-  function bar(label, value, detail) {
-    const width = numeric(value)
-      ? Math.max(0, Math.min(100, value))
-      : 0;
+    r.strength.exercises.forEach(exercise => {
+      lines.push(
+        "",
+        exercise.exercise,
+        "  Sets: " + exercise.totalSets,
+        "  First performance: " +
+          format(exercise.firstPerformance, 1) +
+          " " + exercise.unit,
+        "  Latest performance: " +
+          format(exercise.latestPerformance, 1) +
+          " " + exercise.unit,
+        "  Best performance: " +
+          format(exercise.bestPerformance, 1) +
+          " " + exercise.unit,
+        "  Improvement: " +
+          signed(exercise.improvementPercent) + "%",
+        "  Metric: " + exercise.performanceType
+      );
+    });
 
-    return `
-      <div class="rp-bar-row">
-
-        <div class="rp-between">
-          <span>${esc(label)}</span>
-
-          <strong>
-            ${display(value, "%", 0)}
-          </strong>
-        </div>
-
-        <div class="rp-track">
-          <div class="rp-fill"
-            style="width:${width}%">
-          </div>
-        </div>
-
-        <div class="rp-label">
-          ${esc(detail)}
-        </div>
-
-      </div>
-    `;
-  }
-
-  function table(headers, rows) {
-    if (!rows.length) {
-      return `
-        <div class="rp-empty">
-          No records available yet.
-        </div>
-      `;
-    }
-
-    return `
-      <div class="rp-table-wrap">
-        <table class="rp-table">
-
-          <thead>
-            <tr>
-              ${headers.map(h =>
-                `<th>${esc(h)}</th>`
-              ).join("")}
-            </tr>
-          </thead>
-
-          <tbody>
-            ${rows.map(row => `
-              <tr>
-                ${row.map(cell =>
-                  `<td>${esc(cell)}</td>`
-                ).join("")}
-              </tr>
-            `).join("")}
-          </tbody>
-
-        </table>
-      </div>
-    `;
-  }
-
-  function strengthBars(report) {
-    const lifts = report.strength.mainLifts;
-
-    const max = Math.max(
-      1,
-      ...lifts.flatMap(l => [
-        l.baselineEstimatedMax,
-        l.bestEstimatedMax || 0
-      ])
+    lines.push(
+      "",
+      "RUNNING PERFORMANCE",
+      "-------------------",
+      "Total miles: " + format(running.totalMiles, 2),
+      "Average pace: " +
+        formatPace(running.averagePaceMinutesPerMile),
+      "Longest run: " +
+        format(running.longestRun?.miles ?? null, 2) +
+        " miles",
+      "Fastest session pace: " +
+        formatPace(running.fastestSession?.pace ?? null),
+      "Average heart rate: " +
+        format(running.averageHeartRate, 1),
+      "",
+      "NUTRITION",
+      "---------",
+      "Days logged: " + n.loggedDays,
+      "Average calories: " + format(n.averageCalories),
+      "Average protein: " +
+        format(n.averageProtein, 1) + " g",
+      "Average carbohydrates: " +
+        format(n.averageCarbs, 1) + " g",
+      "Average fat: " +
+        format(n.averageFat, 1) + " g",
+      "Calorie adherence: " +
+        format(n.calorieAdherence, 1) + "%",
+      "Protein adherence: " +
+        format(n.proteinAdherence, 1) + "%",
+      "",
+      "RECOVERY",
+      "--------",
+      "Daily assessments: " + recovery.assessments,
+      "Average sleep: " +
+        format(recovery.averageSleepHours, 2) + " hr",
+      "Average recovery score: " +
+        format(recovery.averageRecoveryScore, 1),
+      "Average resting HR: " +
+        format(recovery.averageRestingHR, 1),
+      "Average HRV: " +
+        format(recovery.averageHRV, 1) + " ms",
+      "",
+      "HYDRATION",
+      "---------",
+      "Average water: " +
+        format(r.hydration.averageOunces, 1) + " oz",
+      "Water goal adherence: " +
+        format(r.hydration.goalAdherence, 1) + "%"
     );
 
-    return lifts.map(lift => `
-      <div class="rp-lift">
+    if (c.programAdherence) {
+      const a = c.programAdherence;
 
-        <div class="rp-between">
-          <strong>${esc(lift.exercise)}</strong>
+      lines.push(
+        "",
+        "PROGRAM ADHERENCE",
+        "-----------------",
+        "Strength sessions: " +
+          a.completedStrength + "/" + a.scheduledStrength,
+        "Running sessions: " +
+          a.completedRunning + "/" + a.scheduledRunning,
+        "Fully completed training days: " +
+          a.fullyCompletedDays + "/" + a.scheduledDays,
+        "Overall adherence: " +
+          format(a.overallPercentage, 1) + "%"
+      );
+    }
 
-          <span class="rp-detail">
-            ${signed(
-              lift.bestChangePercent, "%"
-            )}
-          </span>
-        </div>
+    if (r.bodyComposition.measurements.length) {
+      lines.push("", "BODY MEASUREMENTS", "-----------------");
 
-        <div class="rp-lift-track">
-          <div class="rp-lift-start"
-            style="width:${
-              lift.baselineEstimatedMax / max * 100
-            }%">
-            ${lift.baselineEstimatedMax} lbs
-          </div>
-        </div>
+      r.bodyComposition.measurements.forEach(item => {
+        lines.push(
+          item.measurement + ": " +
+          format(item.first, 1) + " → " +
+          format(item.latest, 1) + " " +
+          item.unit +
+          " (" + signed(item.change) + ")"
+        );
+      });
+    }
 
-        <div class="rp-lift-track">
-          ${lift.bestEstimatedMax !== null
-            ? `
-              <div class="rp-lift-best"
-                style="width:${
-                  lift.bestEstimatedMax / max * 100
-                }%">
-                ${round(lift.bestEstimatedMax)} lbs
-              </div>
-            `
-            : `<span class="rp-label">
-                No qualifying sets
-              </span>`}
-        </div>
+    if (r.weeklyBreakdown.length) {
+      lines.push("", "WEEKLY BREAKDOWN", "----------------");
 
-      </div>
-    `).join("");
+      r.weeklyBreakdown.forEach(week => {
+        lines.push(
+          "",
+          "Week " + week.week + " — " + week.status,
+          "  Strength sets: " + week.strengthSets,
+          "  Running miles: " +
+            format(week.runningMiles, 2),
+          "  Average weight: " +
+            format(week.averageWeight, 1),
+          "  Average calories: " +
+            format(week.averageCalories),
+          "  Average protein: " +
+            format(week.averageProtein, 1),
+          "  Average sleep: " +
+            format(week.averageSleep, 1),
+          "  Recovery score: " +
+            format(week.averageRecovery, 1)
+        );
+      });
+    }
+
+    if (r.weeklyAssessments.length) {
+      lines.push(
+        "",
+        "WEEKLY ASSESSMENTS",
+        "------------------"
+      );
+
+      r.weeklyAssessments.forEach(review => {
+        lines.push(
+          "",
+          "Week " + review.week,
+          "Energy: " + (review.energy ?? "—"),
+          "Workout difficulty: " +
+            (review.difficulty ?? "—"),
+          "Nutrition adherence: " +
+            (review.nutrition ?? "—"),
+          "Pain: " + (review.pain || "Not recorded"),
+          "Wins: " + (review.wins || "Not recorded"),
+          "Challenges: " +
+            (review.challenges || "Not recorded"),
+          "Notes: " + (review.notes || "Not recorded")
+        );
+      });
+    }
+
+    lines.push(
+      "",
+      "INTERPRETATION NOTES",
+      "--------------------",
+      ...r.interpretationNotes.map(note => "- " + note)
+    );
+
+    return lines.join("\n");
   }
 
-  function reportHTML(r) {
-    const b = r.body;
-    const s = r.strength;
-    const n = r.nutrition;
-    const run = r.running;
-    const c = r.consistency;
-    const rec = r.recovery;
+  /* EXPORT FUNCTIONS */
 
+  function downloadFile(content, filename, type) {
+    const blob = new Blob([content], {type});
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = filename;
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    setTimeout(
+      () => URL.revokeObjectURL(url),
+      30000
+    );
+  }
+
+  function reportFilename(extension) {
+    const range = getReportRange();
+
+    return "fitness-" +
+      range.type + "-" +
+      range.start + "-to-" +
+      range.end + "." + extension;
+  }
+
+  window.exportPerformanceJSON = function () {
+    const report = buildReport();
+
+    downloadFile(
+      JSON.stringify(report, null, 2),
+      reportFilename("json"),
+      "application/json"
+    );
+
+    notify("Performance report prepared.");
+  };
+
+  window.exportPerformanceText = function () {
+    const report = buildReport(false);
+
+    downloadFile(
+      buildTextReport(report),
+      reportFilename("txt"),
+      "text/plain;charset=utf-8"
+    );
+
+    notify("Text report prepared.");
+  };
+
+  window.printPerformanceReport = function () {
+    const report = buildReport(false);
+    const content = buildTextReport(report);
+
+    const printWindow = window.open("", "_blank");
+
+    if (!printWindow) {
+      return notify(
+        "Printing is unavailable. Export the text report instead."
+      );
+    }
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport"
+            content="width=device-width, initial-scale=1">
+          <title>Fitness Performance Report</title>
+          <style>
+            body {
+              font-family: Arial, sans-serif;
+              color: #111;
+              background: #fff;
+              max-width: 800px;
+              margin: 30px auto;
+              padding: 20px;
+            }
+            pre {
+              white-space: pre-wrap;
+              overflow-wrap: anywhere;
+              font-family: Arial, sans-serif;
+              font-size: 13px;
+              line-height: 1.6;
+            }
+          </style>
+        </head>
+        <body>
+          <pre>${safe(content)}</pre>
+        </body>
+      </html>
+    `);
+
+    printWindow.document.close();
+    printWindow.focus();
+
+    setTimeout(function () {
+      printWindow.print();
+    }, 300);
+  };
+
+  /* CHATGPT ANALYSIS PROMPT */
+
+  function analysisPrompt() {
+    const range = getReportRange();
+
+    return [
+      "Please analyze my attached fitness performance report.",
+      "",
+      "Report type: " + range.name,
+      "Date range: " + range.start + " through " + range.end,
+      "",
+      "My primary goals are to improve strength, reduce body fat,",
+      "maintain athleticism and improve running endurance.",
+      "",
+      "Please evaluate:",
+      "",
+      "1. Overall progress toward body recomposition.",
+      "2. Strength progression for each exercise.",
+      "3. Bench press, squat and deadlift improvements.",
+      "4. Running endurance, pace and cardiovascular performance.",
+      "5. Bodyweight trends and body measurement changes.",
+      "6. Nutrition consistency and macro adherence.",
+      "7. Sleep, recovery, fatigue and training difficulty.",
+      "8. Training consistency and program adherence.",
+      "9. Weekly assessments, pain, challenges and accomplishments.",
+      "10. Potential weaknesses and areas for improvement.",
+      "",
+      "Distinguish measured results from estimated performance.",
+      "Do not assume missing data represents zero activity.",
+      "Account for incomplete food logs and differing running intensities.",
+      "Identify any limitations in the available data.",
+      "",
+      "Recommend adjustments to my training, nutrition and recovery.",
+      "If my training program is complete, develop a progressive",
+      "next training plan based on my actual results.",
+      "",
+      "Explain the reasoning behind your recommendations."
+    ].join("\n");
+  }
+
+  window.copyPerformancePrompt = async function () {
+    const prompt = analysisPrompt();
+
+    try {
+      if (!navigator.clipboard) {
+        throw new Error("Clipboard unavailable");
+      }
+
+      await navigator.clipboard.writeText(prompt);
+
+      notify("Analysis prompt copied.");
+    } catch (_) {
+      const field = document.createElement("textarea");
+
+      field.value = prompt;
+      field.style.position = "fixed";
+      field.style.opacity = "0";
+
+      document.body.appendChild(field);
+
+      field.select();
+
+      let copied = false;
+
+      try {
+        copied = document.execCommand("copy");
+      } catch (_) {}
+
+      field.remove();
+
+      if (copied) {
+        notify("Analysis prompt copied.");
+      } else {
+        downloadFile(
+          prompt,
+          "fitness-analysis-prompt.txt",
+          "text/plain;charset=utf-8"
+        );
+
+        notify("Analysis prompt prepared as a text file.");
+      }
+    }
+  };
+
+  /* REPORT CONTROLS */
+
+  window.changeReportPeriod = function (period) {
+    if (
+      !["program", "lifetime", "custom"].includes(period)
+    ) return;
+
+    reportPeriod = period;
+
+    renderPerformanceReport();
+  };
+
+  window.applyReportDates = function () {
+    const start = $("reportCustomStart").value;
+    const end = $("reportCustomEnd").value;
+
+    if (!start || !end || start > end) {
+      return notify("Choose a valid date range.");
+    }
+
+    if (start > today()) {
+      return notify("Start date cannot be in the future.");
+    }
+
+    customStart = start;
+    customEnd = end;
+
+    renderPerformanceReport();
+  };
+
+  window.toggleReportRawData = function (checked) {
+    includeRawData = Boolean(checked);
+  };
+
+  /* DASHBOARD COMPONENTS */
+
+  function metric(label, value, color = "") {
     return `
-      <div class="card rp-hero">
+      <div class="rp-metric">
+        <span>${safe(label)}</span>
+        <strong style="${color ? `color:${color}` : ""}">
+          ${safe(value)}
+        </strong>
+      </div>
+    `;
+  }
 
-        <div class="rp-label">
-          ${r.period.complete
-            ? "FINAL PERFORMANCE REPORT"
-            : "INTERIM PERFORMANCE REPORT"}
+  function reportSelector(range) {
+    return `
+      <div class="card rp-header">
+
+        <div class="rp-eyebrow">
+          PERFORMANCE ANALYTICS
         </div>
 
-        <h2>Your 12-Week Program</h2>
+        <h2>Fitness Reports</h2>
 
-        <p class="rp-label">
-          ${esc(formatDate(r.period.start))}
-          –
-          ${esc(formatDate(r.period.plannedEnd))}
+        <p class="muted">
+          Export your training results for detailed analysis
+          and future program development.
         </p>
 
-        ${bar(
-          "Calendar progress",
-          r.period.calendarProgress,
-          r.period.elapsedDays + " of 84 days elapsed"
-        )}
+        <div class="rp-options">
 
-        <div class="rp-grid">
-          ${metric(
-            "Current weight",
-            display(b.latestWeight, " lbs"),
-            signed(
-              b.changeFromStartingWeight,
-              " lbs from start"
-            )
-          )}
+          ${[
+            ["program", "Training Program"],
+            ["lifetime", "All Time"],
+            ["custom", "Custom Range"]
+          ].map(([key, label]) => `
+            <button
+              class="${reportPeriod === key
+                ? "rp-primary"
+                : "secondary"}"
+              onclick="changeReportPeriod('${key}')">
+              ${label}
+            </button>
+          `).join("")}
 
-          ${metric(
-            "Workouts completed",
-            c.allMarkedWorkoutDays
-          )}
+        </div>
 
-          ${metric(
-            "Weighted sets",
-            s.weightedSets
-          )}
+        ${reportPeriod === "custom" ? `
+          <div class="rp-grid">
 
-          ${metric(
-            "Running distance",
-            display(run.miles, " mi", 2)
-          )}
+            <div>
+              <label>Start date</label>
+              <input
+                id="reportCustomStart"
+                type="date"
+                value="${safe(customStart || earliestRecord())}">
+            </div>
+
+            <div>
+              <label>End date</label>
+              <input
+                id="reportCustomEnd"
+                type="date"
+                value="${safe(customEnd || today())}">
+            </div>
+
+          </div>
+
+          <button
+            class="full secondary"
+            onclick="applyReportDates()">
+            Apply Date Range
+          </button>
+        ` : ""}
+
+        <div class="rp-context">
+
+          <strong>${safe(range.name)}</strong>
+
+          <p>
+            ${formatDate(range.start)}
+            –
+            ${formatDate(range.end)}
+          </p>
+
+          ${range.start > today()
+            ? `<span>Your program has not started yet.</span>`
+            : `<span>
+                ${dayCount(
+                  range.start, range.effectiveEnd
+                )} elapsed calendar days
+              </span>`}
+
         </div>
 
       </div>
+    `;
+  }
 
+  function overviewCard(report) {
+    return `
       <div class="card">
 
-        <h2>Body Recomposition</h2>
+        <h2>Report Overview</h2>
 
         <div class="rp-grid">
+
           ${metric(
-            "Starting weight",
-            display(b.startingWeight, " lbs")
+            "Active training days",
+            report.consistency.activeDays,
+            "#4ade80"
           )}
 
           ${metric(
-            "Latest weight",
-            display(b.latestWeight, " lbs")
-          )}
-
-          ${metric(
-            "First-week average",
-            display(b.firstSevenDayAverage, " lbs"),
-            b.firstWeekWeighIns + " weigh-ins"
-          )}
-
-          ${metric(
-            "Latest 7-day average",
-            display(b.lastSevenDayAverage, " lbs"),
-            b.lastWeekWeighIns + " weigh-ins"
-          )}
-        </div>
-
-        <h3>Body Measurements</h3>
-
-        ${table(
-          ["Measurement", "First", "Latest", "Change"],
-          b.measurements.map(m => [
-            m.label,
-            display(m.first?.value, " " + m.unit),
-            display(m.last?.value, " " + m.unit),
-            m.count > 1
-              ? signed(m.change, " " + m.unit)
-              : "—"
-          ])
-        )}
-
-        <p class="rp-label">
-          Weight alone cannot distinguish fat
-          loss from muscle gain. Evaluate these
-          results alongside strength and waist
-          measurements.
-        </p>
-
-      </div>
-
-      <div class="card">
-
-        <h2>Strength Transformation</h2>
-
-        <div class="rp-legend">
-          <span>
-            <i style="background:#94a3b8"></i>
-            Initial estimate
-          </span>
-
-          <span>
-            <i style="background:#4ade80"></i>
-            Best estimated maximum
-          </span>
-        </div>
-
-        ${strengthBars(r)}
-
-        <div class="rp-grid">
-          ${metric(
-            "Lifting volume",
-            Math.round(s.totalVolumeLbs)
-              .toLocaleString() + " lbs"
-          )}
-
-          ${metric(
-            "Weighted repetitions",
-            s.totalWeightedReps.toLocaleString()
-          )}
-        </div>
-
-        <h3>Individual Exercise Results</h3>
-
-        ${table(
-          ["Exercise", "Sets", "First e1RM", "Best e1RM"],
-          s.exercises.map(e => [
-            e.exercise,
-            e.sets,
-            display(
-              e.firstSessionBest?.estimated1RM,
-              " lbs"
-            ),
-            display(
-              e.personalBest?.estimated1RM,
-              " lbs"
-            )
-          ])
-        )}
-
-        <p class="rp-label">
-          Estimated maximums are calculated
-          from qualifying working sets.
-          They are not tested one-rep maximums.
-        </p>
-
-      </div>
-
-      <div class="card">
-
-        <h2>Running Performance</h2>
-
-        <div class="rp-grid">
-          ${metric(
-            "Total mileage",
-            display(run.miles, " mi", 2)
-          )}
-
-          ${metric(
-            "Average pace",
-            run.averagePace
-              ? run.averagePace + "/mi"
-              : "—"
+            "Strength sets",
+            report.strength.totalSets
           )}
 
           ${metric(
             "Running sessions",
-            run.sessions
+            report.running.sessions,
+            "#60a5fa"
           )}
 
           ${metric(
-            "Running time",
-            display(run.minutes / 60, " hrs")
+            "Miles run",
+            format(report.running.totalMiles, 1) + " mi",
+            "#60a5fa"
           )}
-        </div>
 
-        <h3>Performance by Workout Type</h3>
+          ${metric(
+            "Weight change",
+            report.bodyComposition.bodyweight.weightChange === null
+              ? "—"
+              : signed(
+                  report.bodyComposition.bodyweight.weightChange
+                ) + " lb"
+          )}
 
-        ${table(
-          ["Type", "Runs", "Miles", "Avg pace"],
-          run.byType.map(t => [
-            t.type,
-            t.sessions,
-            display(t.miles, "", 2),
-            t.averagePace || "—"
-          ])
-        )}
-
-        <h3>First vs Latest Run</h3>
-
-        ${table(
-          ["Type", "First pace", "Latest pace"],
-          run.byType.map(t => [
-            t.type,
-            t.firstRun.pace || "—",
-            t.latestRun.pace || "—"
-          ])
-        )}
-
-        <p class="rp-label">
-          Compare equivalent workouts,
-          distances and effort levels.
-          Faster overall pace is not always
-          the objective of an easy run.
-        </p>
-
-      </div>
-
-      <div class="card">
-
-        <h2>Nutrition & Consistency</h2>
-
-        <div class="rp-grid">
           ${metric(
             "Average calories",
-            display(n.averages.calories, " kcal", 0),
-            "Target: " + n.targets.calories
+            format(report.nutrition.averageCalories)
           )}
 
           ${metric(
             "Average protein",
-            display(n.averages.protein, "g"),
-            "Target: " + n.targets.protein + "g"
-          )}
-
-          ${metric(
-            "Average carbs",
-            display(n.averages.carbs, "g"),
-            "Target: " + n.targets.carbs + "g"
-          )}
-
-          ${metric(
-            "Average fat",
-            display(n.averages.fat, "g"),
-            "Target: " + n.targets.fat + "g"
-          )}
-        </div>
-
-        ${bar(
-          "Workout consistency",
-          c.workoutAdherencePercent,
-          c.completedScheduledWorkouts +
-          " of " + c.plannedWorkouts +
-          " scheduled workouts"
-        )}
-
-        ${bar(
-          "Running consistency",
-          c.runningAdherencePercent,
-          c.completedScheduledRunDays +
-          " of " + c.plannedRuns +
-          " scheduled running days"
-        )}
-
-        ${bar(
-          "Nutrition logging",
-          n.loggingPercent,
-          n.analyzedDays +
-          " of " + n.eligibleDays +
-          " eligible days"
-        )}
-
-        ${bar(
-          "Calorie adherence",
-          n.calorieAdherencePercent,
-          "Logged days within 10% of target"
-        )}
-
-        ${bar(
-          "Protein adherence",
-          n.proteinAdherencePercent,
-          "Logged days reaching protein target"
-        )}
-
-        <p class="rp-label">
-          Adherence excludes today.
-          Nutrition averages use logged days
-          only, which may be incomplete.
-        </p>
-
-      </div>
-
-      <div class="card">
-
-        <h2>Recovery & Wellness</h2>
-
-        <div class="rp-grid">
-          ${metric(
-            "Average sleep",
-            display(rec.averages.sleepHours, " hrs")
+            report.nutrition.averageProtein === null
+              ? "—"
+              : format(report.nutrition.averageProtein) + " g"
           )}
 
           ${metric(
             "Average recovery",
-            display(
-              rec.averages.recoveryScore,
-              "/100",
-              0
-            )
+            report.recovery.averageRecoveryScore === null
+              ? "—"
+              : format(
+                  report.recovery.averageRecoveryScore
+                ) + "/100",
+            "#c084fc"
           )}
 
-          ${metric(
-            "Average energy",
-            display(rec.averages.energy, "/5")
-          )}
-
-          ${metric(
-            "Average soreness",
-            display(rec.averages.soreness, "/5")
-          )}
-
-          ${metric(
-            "Daily check-ins",
-            rec.dailyCheckIns
-          )}
-
-          ${metric(
-            "Weekly assessments",
-            rec.weeklyAssessments + "/12"
-          )}
-
-          ${metric(
-            "Average resting HR",
-            display(rec.averages.restingHR, " bpm")
-          )}
-
-          ${metric(
-            "Average HRV",
-            display(rec.averages.hrv, " ms")
-          )}
-        </div>
-
-        <h3>Hydration & Supplements</h3>
-
-        <div class="rp-grid">
-          ${metric(
-            "Average water",
-            display(r.hydration.averageOunces, " oz")
-          )}
-
-          ${metric(
-            "Water target",
-            display(r.hydration.targetOunces, " oz")
-          )}
-
-          ${metric(
-            "Supplement entries",
-            r.supplements.loggedEntries
-          )}
-
-          ${metric(
-            "Supplement logging days",
-            r.supplements.loggedDays
-          )}
         </div>
 
       </div>
+    `;
+  }
 
+  function strengthCard(report) {
+    return `
       <div class="card">
 
-        <h2>Week-by-Week Results</h2>
+        <h2>Primary Lift Performance</h2>
 
-        ${table(
-          [
-            "Week",
-            "Weight",
-            "Volume",
-            "Miles",
-            "Calories",
-            "Protein",
-            "Sleep"
-          ],
-          r.weeklyBreakdown.map(w => [
-            "W" + w.week,
-            display(w.averageWeight),
-            Math.round(
-              w.liftingVolumeLbs
-            ).toLocaleString(),
-            display(w.running.miles),
-            display(w.averageCalories, "", 0),
-            display(w.averageProtein, "g", 0),
-            display(w.averageSleep, "h")
-          ])
-        )}
+        ${report.strength.primaryLifts.map(lift => `
+          <div class="rp-lift">
 
-        <p class="rp-label">
-          Weight and lifting volume are in
-          pounds. Missing data is shown as —.
+            <strong>${safe(lift.exercise)}</strong>
+
+            <div class="rp-grid">
+
+              ${metric(
+                "First estimated max",
+                lift.firstPerformance === null
+                  ? "—"
+                  : format(lift.firstPerformance, 1) + " lb"
+              )}
+
+              ${metric(
+                "Latest estimated max",
+                lift.latestPerformance === null
+                  ? "—"
+                  : format(lift.latestPerformance, 1) + " lb"
+              )}
+
+              ${metric(
+                "Best estimated max",
+                lift.bestPerformance === null
+                  ? "—"
+                  : format(lift.bestPerformance, 1) + " lb"
+              )}
+
+              ${metric(
+                "Change",
+                lift.improvementPercent === null
+                  ? "—"
+                  : signed(lift.improvementPercent) + "%",
+                lift.improvementPercent >= 0
+                  ? "#4ade80"
+                  : "#fb923c"
+              )}
+
+            </div>
+
+          </div>
+        `).join("")}
+
+        <p class="muted rp-note">
+          Estimated maximums are calculated from logged
+          weighted sets, not assumed from your original
+          estimated strength levels.
         </p>
 
       </div>
+    `;
+  }
 
+  function adherenceCard(report) {
+    const a = report.consistency.programAdherence;
+
+    if (!a) return "";
+
+    return `
       <div class="card">
 
-        <h2>Weekly Assessment Notes</h2>
+        <h2>Program Adherence</h2>
 
-        ${r.recovery.weeklyReviews.length
-          ? r.recovery.weeklyReviews.map(w => `
-              <div class="rp-review">
+        <div class="rp-grid">
 
-                <h3>Week ${esc(w.week)}</h3>
+          ${metric(
+            "Strength sessions",
+            a.completedStrength + "/" + a.scheduledStrength
+          )}
 
-                <div class="rp-label">
-                  ${esc(formatDate(w.date))}
-                </div>
+          ${metric(
+            "Running sessions",
+            a.completedRunning + "/" + a.scheduledRunning
+          )}
 
-                ${table(
-                  ["Rating", "Score"],
-                  [
-                    ["Energy", w.energy],
-                    ["Sleep quality", w.sleepQuality],
-                    ["Soreness", w.soreness],
-                    ["Hunger", w.hunger],
-                    ["Stress", w.stress],
-                    ["Workout difficulty", w.difficulty],
-                    ["Motivation", w.motivation],
-                    ["Nutrition", w.nutrition]
-                  ].map(([label, value]) => [
-                    label,
-                    display(value, "/5", 0)
-                  ])
-                )}
+          ${metric(
+            "Fully completed days",
+            a.fullyCompletedDays + "/" + a.scheduledDays
+          )}
 
-                ${w.wins
-                  ? `<p><strong>Wins:</strong>
-                      ${esc(w.wins)}</p>`
-                  : ""}
+          ${metric(
+            "Overall adherence",
+            a.overallPercentage === null
+              ? "—"
+              : format(a.overallPercentage, 1) + "%",
+            "#4ade80"
+          )}
 
-                ${w.challenges
-                  ? `<p><strong>Challenges:</strong>
-                      ${esc(w.challenges)}</p>`
-                  : ""}
+        </div>
 
-                ${w.pain
-                  ? `<p><strong>Pain:</strong>
-                      ${esc(w.pain)}</p>`
-                  : ""}
+        <div class="rp-progress">
+          <div style="
+            width:${a.overallPercentage || 0}%;
+            background:#4ade80;
+          "></div>
+        </div>
 
-                ${w.notes
-                  ? `<p><strong>Notes:</strong>
-                      ${esc(w.notes)}</p>`
-                  : ""}
-
-              </div>
-            `).join("")
-          : `<div class="rp-empty">
-              No weekly assessments recorded.
-            </div>`}
+        <p class="muted rp-note">
+          Includes scheduled training days through today.
+          Independent activity is retained in the report,
+          even if it does not satisfy a scheduled session.
+        </p>
 
       </div>
+    `;
+  }
 
+  function weeklyCard(report) {
+    if (!report.weeklyBreakdown.length) return "";
+
+    return `
       <div class="card">
 
-        <h2>Data Quality</h2>
+        <h2>Weekly Breakdown</h2>
 
-        ${r.dataQuality.issues.length
-          ? r.dataQuality.issues.map(issue => `
-              <div class="rp-warning">
-                ${esc(issue)}
-              </div>
-            `).join("")
-          : `<p class="rp-detail">
-              No major coverage issues flagged
-              by the report's basic checks.
-            </p>`}
+        ${report.weeklyBreakdown.map(week => `
+          <details class="rp-week">
 
-        <h3>Analysis Limitations</h3>
+            <summary>
 
-        ${r.dataQuality.limitations.map(item => `
-          <p class="rp-label">
-            • ${esc(item)}
-          </p>
+              <strong>Week ${week.week}</strong>
+
+              <span class="muted">
+                ${safe(week.status)}
+              </span>
+
+            </summary>
+
+            <p class="muted">
+              ${formatDate(week.start)}
+              –
+              ${formatDate(week.end)}
+            </p>
+
+            <div class="rp-grid">
+
+              ${metric(
+                "Strength sets",
+                week.strengthSets
+              )}
+
+              ${metric(
+                "Running miles",
+                format(week.runningMiles, 1)
+              )}
+
+              ${metric(
+                "Average weight",
+                format(week.averageWeight, 1)
+              )}
+
+              ${metric(
+                "Average calories",
+                format(week.averageCalories)
+              )}
+
+              ${metric(
+                "Average protein",
+                format(week.averageProtein, 1)
+              )}
+
+              ${metric(
+                "Average recovery",
+                format(week.averageRecovery)
+              )}
+
+            </div>
+
+            <p class="muted">
+              Weekly assessment:
+              ${week.weeklyReview
+                ? "Completed"
+                : "Not recorded"}
+            </p>
+
+          </details>
         `).join("")}
 
       </div>
     `;
   }
 
-  function readableReport(r) {
-    const lines = [];
+  function exportCard() {
+    return `
+      <div class="card rp-export-card">
 
-    const add = (...items) =>
-      lines.push(...items);
-
-    add(
-      "# 12-WEEK FITNESS PERFORMANCE REPORT",
-      "",
-      "Generated: " + r.generatedAt,
-      "Status: " + (
-        r.period.complete
-          ? "Final calendar period"
-          : "Interim"
-      ),
-      "Period: " + r.period.start +
-        " to " + r.period.end,
-      "Elapsed days: " +
-        r.period.elapsedDays + "/84",
-      "",
-      "## PROFILE",
-      "Goal: " + r.profile.goal,
-      "Age at start: " +
-        r.profile.ageAtProgramStart,
-      "Height: " +
-        r.profile.heightInches + " inches",
-      "Starting weight: " +
-        r.body.startingWeight + " lbs",
-      "",
-      "## BODY RECOMPOSITION",
-      "Latest weight: " +
-        display(r.body.latestWeight, " lbs"),
-      "Weight change: " +
-        signed(
-          r.body.changeFromStartingWeight,
-          " lbs"
-        ),
-      "First-week average: " +
-        display(
-          r.body.firstSevenDayAverage,
-          " lbs"
-        ),
-      "Last-week average: " +
-        display(
-          r.body.lastSevenDayAverage,
-          " lbs"
-        ),
-      "Average weight change: " +
-        signed(
-          r.body.averageWeightChange,
-          " lbs"
-        ),
-      "Weigh-in days: " +
-        r.body.totalWeighInDays,
-      ""
-    );
-
-    r.body.measurements.forEach(m => {
-      add(
-        m.label + ": " +
-        display(m.first?.value, " " + m.unit) +
-        " -> " +
-        display(m.last?.value, " " + m.unit) +
-        " (" +
-        (
-          m.count > 1
-            ? signed(m.change, " " + m.unit)
-            : "one measurement"
-        ) +
-        ")"
-      );
-    });
-
-    add("", "## STRENGTH");
-
-    r.strength.mainLifts.forEach(l => {
-      add(
-        l.exercise,
-        "  Initial estimated max: " +
-          l.baselineEstimatedMax + " lbs",
-        "  Latest estimated max: " +
-          display(l.latestEstimatedMax, " lbs"),
-        "  Best estimated max: " +
-          display(l.bestEstimatedMax, " lbs"),
-        "  Best change: " +
-          signed(l.bestChangeLbs, " lbs") +
-          " / " +
-          signed(l.bestChangePercent, "%"),
-        ""
-      );
-    });
-
-    add(
-      "Total weighted sets: " +
-        r.strength.weightedSets,
-      "Total lifting volume: " +
-        r.strength.totalVolumeLbs + " lbs",
-      "",
-      "### Individual exercises"
-    );
-
-    r.strength.exercises.forEach(e => {
-      add(
-        e.exercise +
-        " | Sets: " + e.sets +
-        " | First e1RM: " +
-        display(
-          e.firstSessionBest?.estimated1RM
-        ) +
-        " | Latest e1RM: " +
-        display(
-          e.latestSessionBest?.estimated1RM
-        ) +
-        " | Best e1RM: " +
-        display(
-          e.personalBest?.estimated1RM
-        )
-      );
-    });
-
-    add(
-      "",
-      "## RUNNING",
-      "Total runs: " + r.running.sessions,
-      "Total miles: " + r.running.miles,
-      "Average pace: " +
-        (r.running.averagePace || "—"),
-      "Total minutes: " + r.running.minutes,
-      ""
-    );
-
-    r.running.byType.forEach(t => {
-      add(
-        t.type +
-        " | Sessions: " + t.sessions +
-        " | Miles: " + t.miles +
-        " | First pace: " +
-        (t.firstRun.pace || "—") +
-        " | Latest pace: " +
-        (t.latestRun.pace || "—")
-      );
-    });
-
-    add("", "## NUTRITION");
-
-    Object.keys(r.nutrition.targets)
-      .forEach(key => {
-        add(
-          key +
-          ": Average " +
-          display(r.nutrition.averages[key]) +
-          " / Target " +
-          r.nutrition.targets[key]
-        );
-      });
-
-    add(
-      "Calorie adherence: " +
-        display(
-          r.nutrition.calorieAdherencePercent,
-          "%"
-        ),
-      "Protein adherence: " +
-        display(
-          r.nutrition.proteinAdherencePercent,
-          "%"
-        ),
-      "Nutrition logging: " +
-        display(r.nutrition.loggingPercent, "%"),
-      "",
-      "## CONSISTENCY",
-      "Workout adherence: " +
-        display(
-          r.consistency.workoutAdherencePercent,
-          "%"
-        ),
-      "Running adherence: " +
-        display(
-          r.consistency.runningAdherencePercent,
-          "%"
-        ),
-      "",
-      "## RECOVERY"
-    );
-
-    Object.entries(r.recovery.averages)
-      .forEach(([key, value]) => {
-        add(key + ": " + display(value));
-      });
-
-    add(
-      "",
-      "## HYDRATION AND SUPPLEMENTS",
-      "Average water: " +
-        display(r.hydration.averageOunces, " oz"),
-      "Supplement entries: " +
-        r.supplements.loggedEntries,
-      "",
-      "## WEEKLY BREAKDOWN"
-    );
-
-    r.weeklyBreakdown.forEach(w => {
-      add(
-        "Week " + w.week +
-        " | Weight: " +
-        display(w.averageWeight) +
-        " | Lifting volume: " +
-        w.liftingVolumeLbs +
-        " | Miles: " +
-        w.running.miles +
-        " | Calories: " +
-        display(w.averageCalories) +
-        " | Protein: " +
-        display(w.averageProtein) +
-        " | Sleep: " +
-        display(w.averageSleep) +
-        " | Recovery: " +
-        display(w.averageRecovery)
-      );
-    });
-
-    add("", "## WEEKLY ASSESSMENTS");
-
-    r.recovery.weeklyReviews.forEach(w => {
-      add(
-        "",
-        "Week " + w.week,
-        JSON.stringify(w, null, 2)
-      );
-    });
-
-    add("", "## DATA QUALITY");
-
-    r.dataQuality.issues.forEach(issue =>
-      add("- " + issue)
-    );
-
-    r.dataQuality.limitations.forEach(item =>
-      add("- " + item)
-    );
-
-    add("", "## REQUEST FOR NEXT PROGRAM");
-
-    r.analysisInstructions.forEach(item =>
-      add("- " + item)
-    );
-
-    return lines.join("\n");
-  }
-
-  function downloadFile(content, filename, type) {
-    const blob = new Blob(
-      [content],
-      {type}
-    );
-
-    const url = URL.createObjectURL(blob);
-
-    const anchor = document.createElement("a");
-
-    anchor.href = url;
-    anchor.download = filename;
-
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-
-    setTimeout(
-      () => URL.revokeObjectURL(url),
-      60000
-    );
-
-    notify("Report prepared for download");
-  }
-
-  function exportAnalysis() {
-    const includeRaw =
-      $("rpIncludeRaw")?.checked ?? true;
-
-    const report = buildReport(includeRaw);
-
-    downloadFile(
-      JSON.stringify(report, null, 2),
-      "fitness-analysis-" + today() + ".json",
-      "application/json"
-    );
-  }
-
-  function exportReadable() {
-    const report = buildReport(false);
-
-    downloadFile(
-      readableReport(report),
-      "fitness-report-" + today() + ".txt",
-      "text/plain;charset=utf-8"
-    );
-  }
-
-  function printReport() {
-    const report = buildReport(false);
-
-    const printRoot =
-      document.createElement("div");
-
-    printRoot.id = "rpPrintRoot";
-
-    printRoot.innerHTML = `
-      <h1>12-Week Fitness Performance Report</h1>
-
-      <p>
-        Generated ${esc(formatDate(today()))}
-      </p>
-
-      ${reportHTML(report)}
-    `;
-
-    document.body.appendChild(printRoot);
-    document.body.classList.add("rp-printing");
-
-    const cleanup = () => {
-      printRoot.remove();
-
-      document.body.classList.remove(
-        "rp-printing"
-      );
-
-      window.removeEventListener(
-        "afterprint", cleanup
-      );
-    };
-
-    window.addEventListener(
-      "afterprint", cleanup
-    );
-
-    try {
-      window.print();
-    } catch (error) {
-      cleanup();
-      notify("Printing is unavailable");
-    }
-  }
-
-  async function copyAnalysisPrompt() {
-    const prompt = [
-      "Attached is my fitness performance report.",
-      "",
-      "Analyze my progress throughout the program.",
-      "My goals are body recomposition, strength and athleticism.",
-      "",
-      "Evaluate my body measurements, strength progression, running performance, nutrition adherence, recovery and training consistency.",
-      "",
-      "Identify what worked, what did not work, and any limitations in the data.",
-      "",
-      "Recommend adjustments to calories, macros, lifting, running and recovery.",
-      "",
-      "Build my next 12-week program around six approximately one-hour workouts per week."
-    ].join("\n");
-
-    try {
-      await navigator.clipboard.writeText(prompt);
-      notify("Analysis prompt copied");
-    } catch (error) {
-      window.prompt(
-        "Copy this analysis prompt:",
-        prompt
-      );
-    }
-  }
-
-  let reportExpanded = false;
-  let includeRawData = true;
-
-  function renderReport() {
-    const root = $("performanceReport");
-
-    if (!root) return;
-
-    const r = buildReport(false);
-
-    root.innerHTML = `
-      <div class="rp-heading">
-
-        <div>
-          <div class="rp-label">
-            PROGRAM EVALUATION
-          </div>
-
-          <h2>Performance Report</h2>
+        <div class="rp-eyebrow">
+          EXPORT & ANALYZE
         </div>
 
-        <span class="rp-version">
-          V${VERSION}
-        </span>
+        <h2>Share Your Results</h2>
 
-      </div>
-
-      <div class="card rp-hero">
-
-        <div class="rp-label">
-          ${r.period.complete
-            ? "FINAL REPORT AVAILABLE"
-            : "INTERIM REPORT AVAILABLE"}
-        </div>
-
-        <h2>
-          ${r.period.complete
-            ? "Your 12-week results"
-            : "Track your transformation"}
-        </h2>
-
-        <p class="rp-label">
-          Export a complete performance report
-          at any time. At the end of week 12,
-          upload it to ChatGPT for analysis
-          and your next training program.
+        <p class="muted">
+          Export your selected reporting period to review
+          your progress or share it with ChatGPT.
         </p>
-
-        ${bar(
-          "Program calendar",
-          r.period.calendarProgress,
-          r.period.elapsedDays + " of 84 days"
-        )}
-
-        <div class="rp-grid">
-          ${metric(
-            "Lifting sets",
-            r.strength.totalLoggedSets
-          )}
-
-          ${metric(
-            "Running sessions",
-            r.running.sessions
-          )}
-
-          ${metric(
-            "Nutrition days",
-            r.nutrition.loggedDays
-          )}
-
-          ${metric(
-            "Weekly reviews",
-            r.recovery.weeklyAssessments + "/12"
-          )}
-        </div>
-
-      </div>
-
-      <div class="card">
-
-        <h2>Export Your Results</h2>
 
         <label class="rp-checkbox">
+
           <input
             type="checkbox"
-            id="rpIncludeRaw"
-            ${includeRawData ? "checked" : ""}>
+            ${includeRawData ? "checked" : ""}
+            onchange="toggleReportRawData(this.checked)">
 
           <span>
-            Include complete raw logs
-            in the analysis export
+            <strong>Include detailed raw records</strong>
+            <small>
+              Recommended for detailed ChatGPT analysis.
+              Includes logged notes and recovery information.
+            </small>
           </span>
+
         </label>
 
-        <p class="rp-label">
-          Recommended for deeper analysis.
-          Raw logs may include personal notes,
-          health metrics and records outside
-          the current program.
-        </p>
-
         <button
-          type="button"
-          class="full"
-          id="rpExportJSON">
-          Export for ChatGPT Analysis (.json)
+          class="full rp-primary"
+          onclick="exportPerformanceJSON()">
+          Export JSON for ChatGPT
         </button>
 
         <button
-          type="button"
-          class="secondary full"
-          id="rpExportText">
-          Export Readable Report (.txt)
+          class="full secondary"
+          onclick="exportPerformanceText()">
+          Export Readable Text Report
         </button>
 
         <button
-          type="button"
-          class="secondary full"
-          id="rpPrint">
-          Print / Save as PDF
+          class="full secondary"
+          onclick="printPerformanceReport()">
+          Print Performance Report
         </button>
 
         <button
-          type="button"
-          class="secondary full"
-          id="rpCopyPrompt">
+          class="full secondary"
+          onclick="copyPerformancePrompt()">
           Copy ChatGPT Analysis Prompt
         </button>
 
-        <p class="rp-label">
-          Reports are generated locally.
-          Nothing is uploaded automatically.
-          Review your export before sharing it.
+        <div class="rp-context">
+
+          <strong>How to analyze your results</strong>
+
+          <p>
+            1. Export your JSON report.<br>
+            2. Open your fitness conversation in ChatGPT.<br>
+            3. Attach the exported file.<br>
+            4. Paste the analysis prompt.
+          </p>
+
+        </div>
+
+        <p class="muted rp-note">
+          Reports are generated locally. Nothing is
+          automatically uploaded or shared. Performance
+          reports are separate from full app backups
+          and cannot be used to restore the app.
         </p>
 
       </div>
-
-      <button
-        type="button"
-        class="secondary full"
-        id="rpToggleReport">
-
-        ${reportExpanded
-          ? "Hide Detailed Performance Report"
-          : "View Detailed Performance Report"}
-
-      </button>
-
-      <div id="rpReportDetails"
-        style="display:${
-          reportExpanded ? "block" : "none"
-        };margin-top:15px">
-
-        ${reportExpanded ? reportHTML(r) : ""}
-
-      </div>
     `;
-
-    $("rpIncludeRaw").onchange = e => {
-      includeRawData = e.target.checked;
-    };
-
-    $("rpExportJSON").onclick = exportAnalysis;
-    $("rpExportText").onclick = exportReadable;
-    $("rpPrint").onclick = printReport;
-    $("rpCopyPrompt").onclick = copyAnalysisPrompt;
-
-    $("rpToggleReport").onclick = () => {
-      reportExpanded = !reportExpanded;
-      renderReport();
-    };
   }
 
-  function openReport() {
+  /* MAIN RENDER */
+
+  function renderPerformanceReport() {
+    const container = $("performanceReport");
+
+    if (!container) return;
+
+    const report = buildReport(false);
+
+    container.innerHTML =
+      reportSelector(report.dateRange) +
+      overviewCard(report) +
+      adherenceCard(report) +
+      strengthCard(report) +
+      weeklyCard(report) +
+      exportCard();
+  }
+
+  window.openPerformanceReport = function () {
     navigate("progress");
-    renderReport();
+
+    renderPerformanceReport();
 
     $("performanceReport")?.scrollIntoView({
       behavior: "smooth",
       block: "start"
     });
-  }
+  };
+
+  /* STYLING */
 
   const style = document.createElement("style");
 
   style.textContent = `
-    #performanceReport {
-      margin:24px 0;
-      scroll-margin-top:15px;
-    }
 
     #performanceReport .card {
-      margin-bottom:14px;
+      margin-bottom: 16px;
     }
 
     #performanceReport h2 {
-      margin:0 0 12px;
+      margin: 10px 0 15px;
     }
 
-    #performanceReport h3 {
-      font-size:15px;
-      margin:22px 0 12px;
+    #performanceReport button.full {
+      margin-top: 8px;
     }
 
-    .rp-heading {
-      display:flex;
-      align-items:center;
-      justify-content:space-between;
-      margin:20px 0 14px;
+    .rp-eyebrow {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 1.2px;
+      color: #4ade80;
     }
 
-    .rp-heading h2 {
-      font-size:25px;
-      margin:5px 0 0 !important;
+    .rp-header,
+    .rp-export-card {
+      border-top: 3px solid #4ade80 !important;
     }
 
-    .rp-version {
-      color:#9ca3af;
-      font-size:11px;
-      border:1px solid #303844;
-      border-radius:8px;
-      padding:5px 8px;
+    .rp-primary {
+      background: #4ade80 !important;
+      color: #102419 !important;
+      font-weight: 700;
     }
 
-    .rp-hero {
-      background:linear-gradient(
-        145deg,#172c25,#1c222b
-      );
-      border-color:#28523b;
+    .rp-options {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin: 16px 0;
     }
 
-    .rp-label {
-      font-size:11px;
-      color:#9ca3af;
-      line-height:1.6;
+    .rp-options button {
+      flex: 1 1 auto;
+      font-size: 12px;
+      padding: 11px 8px;
+      white-space: nowrap;
     }
 
     .rp-grid {
-      display:grid;
-      grid-template-columns:
-        repeat(2,minmax(0,1fr));
-      gap:9px;
-      margin:12px 0;
+      display: grid;
+      grid-template-columns: repeat(2,minmax(0,1fr));
+      gap: 10px;
+      margin: 14px 0;
     }
 
     .rp-metric {
-      min-width:0;
-      background:#11161d;
-      border:1px solid #29323d;
-      border-radius:12px;
-      padding:13px;
+      background: rgba(148,163,184,.07);
+      border-radius: 11px;
+      padding: 13px 10px;
+      min-width: 0;
     }
 
-    .rp-value {
-      font-size:clamp(18px,5vw,24px);
-      font-weight:750;
-      margin:6px 0;
-      overflow-wrap:anywhere;
-      font-variant-numeric:tabular-nums;
+    .rp-metric span {
+      display: block;
+      font-size: 11px;
+      color: var(--muted,#94a3b8);
+      line-height: 1.4;
+      margin-bottom: 7px;
     }
 
-    .rp-detail {
-      color:#4ade80;
-      font-size:11px;
-      line-height:1.5;
+    .rp-metric strong {
+      font-size: 20px;
+      line-height: 1.3;
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
     }
 
-    .rp-between {
-      display:flex;
-      align-items:center;
-      justify-content:space-between;
-      gap:10px;
+    .rp-context {
+      padding: 14px;
+      border: 1px solid rgba(74,222,128,.22);
+      background: rgba(74,222,128,.06);
+      border-radius: 11px;
+      margin: 14px 0;
+      font-size: 12px;
+      line-height: 1.7;
     }
 
-    .rp-track {
-      height:7px;
-      background:#303844;
-      border-radius:8px;
-      overflow:hidden;
-      margin:9px 0;
+    .rp-context p {
+      margin: 6px 0;
     }
 
-    .rp-fill {
-      height:100%;
-      background:#4ade80;
-      border-radius:8px;
+    .rp-context span {
+      color: var(--muted,#94a3b8);
     }
 
-    .rp-bar-row {
-      font-size:13px;
-      margin:17px 0;
-    }
-
-    .rp-bar-row strong {
-      color:#4ade80;
+    .rp-note {
+      font-size: 11px;
+      line-height: 1.6;
+      margin-top: 12px;
     }
 
     .rp-lift {
-      margin:18px 0;
-      font-size:13px;
+      border-bottom: 1px solid var(--border,#303844);
+      padding: 12px 0;
     }
 
-    .rp-lift-track {
-      margin:5px 0;
-      min-height:21px;
+    .rp-lift:last-of-type {
+      border-bottom: 0;
     }
 
-    .rp-lift-start,
-    .rp-lift-best {
-      min-width:48px;
-      max-width:100%;
-      box-sizing:border-box;
-      border-radius:4px;
-      padding:4px 7px;
-      color:#102419;
-      font-size:11px;
-      font-weight:700;
-      white-space:nowrap;
+    .rp-progress {
+      height: 8px;
+      border-radius: 20px;
+      overflow: hidden;
+      background: #303844;
+      margin: 15px 0;
     }
 
-    .rp-lift-start {
-      background:#94a3b8;
+    .rp-progress > div {
+      height: 100%;
+      border-radius: 20px;
     }
 
-    .rp-lift-best {
-      background:#4ade80;
+    .rp-week {
+      padding: 13px 0;
+      border-bottom: 1px solid var(--border,#303844);
     }
 
-    .rp-legend {
-      display:flex;
-      flex-wrap:wrap;
-      gap:12px;
-      font-size:11px;
-      color:#cbd5e1;
+    .rp-week summary {
+      cursor: pointer;
+      font-size: 13px;
     }
 
-    .rp-legend span {
-      display:flex;
-      align-items:center;
-      gap:6px;
-    }
-
-    .rp-legend i {
-      width:8px;
-      height:8px;
-      border-radius:2px;
-      display:inline-block;
-    }
-
-    .rp-table-wrap {
-      overflow-x:auto;
-      -webkit-overflow-scrolling:touch;
-      margin:12px 0;
-    }
-
-    .rp-table {
-      width:100%;
-      border-collapse:collapse;
-      font-size:12px;
-    }
-
-    .rp-table th {
-      color:#9ca3af;
-      font-size:10px;
-      font-weight:600;
-      text-align:left;
-    }
-
-    .rp-table th,
-    .rp-table td {
-      padding:10px 8px;
-      border-bottom:1px solid #303844;
-      vertical-align:top;
-    }
-
-    .rp-table td:not(:first-child) {
-      white-space:nowrap;
-    }
-
-    .rp-empty {
-      border:1px dashed #303844;
-      border-radius:12px;
-      background:#11161d;
-      color:#9ca3af;
-      font-size:12px;
-      text-align:center;
-      padding:20px 12px;
-    }
-
-    .rp-warning {
-      border-left:3px solid #fbbf24;
-      background:#29251b;
-      border-radius:0 8px 8px 0;
-      color:#fcd34d;
-      padding:12px;
-      margin:10px 0;
-      font-size:12px;
-      line-height:1.5;
-    }
-
-    .rp-review {
-      padding:12px 0;
-      border-bottom:1px solid #303844;
-      font-size:13px;
-      line-height:1.6;
-      overflow-wrap:anywhere;
+    .rp-week summary span {
+      float: right;
+      font-size: 11px;
     }
 
     .rp-checkbox {
-      display:flex !important;
-      align-items:center;
-      gap:10px;
-      font-size:13px;
-      margin:12px 0;
+      display: flex !important;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 14px 0;
+      cursor: pointer;
     }
 
     .rp-checkbox input {
-      width:20px !important;
-      height:20px;
-      flex-shrink:0;
-      accent-color:#4ade80;
+      width: 20px;
+      height: 20px;
+      margin: 0;
+      flex-shrink: 0;
+      accent-color: #4ade80;
     }
 
-    #rpExportJSON,
-    #rpExportText,
-    #rpPrint,
-    #rpCopyPrompt {
-      margin-top:10px;
-      min-height:46px;
+    .rp-checkbox strong {
+      display: block;
+      font-size: 13px;
     }
 
-    #rpPrintRoot {
-      display:none;
+    .rp-checkbox small {
+      display: block;
+      font-size: 11px;
+      color: var(--muted,#94a3b8);
+      margin-top: 6px;
+      line-height: 1.5;
     }
 
-    @media print {
-      body.rp-printing {
-        background:white !important;
-        color:black !important;
-        margin:0 !important;
-        padding:0 !important;
-      }
-
-      body.rp-printing > :not(#rpPrintRoot) {
-        display:none !important;
-      }
-
-      body.rp-printing #rpPrintRoot {
-        display:block !important;
-        position:static !important;
-        width:100% !important;
-        color:black !important;
-        background:white !important;
-        font-family:Arial,sans-serif;
-        font-size:11px;
-      }
-
-      #rpPrintRoot .card,
-      #rpPrintRoot .rp-metric,
-      #rpPrintRoot .rp-hero {
-        background:white !important;
-        color:black !important;
-        border:1px solid #ddd !important;
-        box-shadow:none !important;
-        padding:12px;
-        margin:10px 0;
-      }
-
-      #rpPrintRoot .rp-metric,
-      #rpPrintRoot .rp-lift,
-      #rpPrintRoot tr {
-        break-inside:avoid;
-      }
-
-      #rpPrintRoot h1,
-      #rpPrintRoot h2,
-      #rpPrintRoot h3 {
-        color:black !important;
-        break-after:avoid;
-      }
-
-      #rpPrintRoot .rp-label,
-      #rpPrintRoot .rp-detail,
-      #rpPrintRoot .rp-legend {
-        color:#444 !important;
-      }
-
-      #rpPrintRoot .rp-table-wrap {
-        overflow:visible !important;
-      }
-
-      #rpPrintRoot .rp-table th,
-      #rpPrintRoot .rp-table td {
-        white-space:normal !important;
-        border-color:#ddd !important;
-        color:black !important;
-      }
-
-      #rpPrintRoot .rp-warning {
-        background:#fff8e6 !important;
-        color:#604600 !important;
-      }
-
-      #rpPrintRoot .rp-track,
-      #rpPrintRoot .rp-fill,
-      #rpPrintRoot .rp-lift-start,
-      #rpPrintRoot .rp-lift-best {
-        print-color-adjust:exact;
-        -webkit-print-color-adjust:exact;
-      }
-
-      #rpPrintRoot .rp-empty {
-        background:white !important;
-        color:#555 !important;
-      }
-    }
   `;
 
   document.head.appendChild(style);
 
-  const progressPage = $("progress");
+  /* INSTALLATION */
 
-  if (!progressPage) {
-    console.warn("Performance report anchor not found.");
-    return;
-  }
+  function installReport() {
+    const progressPage = $("progress");
+    const settingsPage = $("settings");
 
-  const reportRoot = document.createElement("div");
+    if (!progressPage) return;
 
-  reportRoot.id = "performanceReport";
+    let container = $("performanceReport");
 
-  const recoveryRoot = $("recoveryDashboard");
+    if (!container) {
+      container = document.createElement("div");
+      container.id = "performanceReport";
 
-  if (recoveryRoot) {
-    recoveryRoot.after(reportRoot);
-  } else {
-    progressPage.appendChild(reportRoot);
-  }
+      const recovery = $("recoveryDashboard");
+      const advanced = $("advancedProgress");
 
-  // Quick access from the Progress page.
-
-  const shortcut = document.createElement("button");
-
-  shortcut.className = "secondary full";
-  shortcut.style.margin = "10px 0";
-  shortcut.textContent =
-    "12-Week Performance Report";
-
-  shortcut.onclick = openReport;
-
-  const advancedProgress = $("advancedProgress");
-
-  if (advancedProgress) {
-    advancedProgress.before(shortcut);
-  } else {
-    progressPage.prepend(shortcut);
-  }
-
-  // Quick access from Settings.
-
-  const settingsPage = $("settings");
-
-  if (settingsPage) {
-    const settingsCard =
-      document.createElement("div");
-
-    settingsCard.className = "card";
-
-    settingsCard.innerHTML = `
-      <h2>Performance Report</h2>
-
-      <p class="muted">
-        Export your results for evaluation
-        and your next training program.
-      </p>
-
-      <button
-        type="button"
-        class="full"
-        id="rpSettingsOpen">
-        Open Performance Report
-      </button>
-    `;
-
-    settingsPage.appendChild(settingsCard);
-
-    $("rpSettingsOpen").onclick = openReport;
-  }
-
-  // Preserve existing application functionality.
-
-  const previousRender = render;
-
-  render = function (...args) {
-    const result = previousRender.apply(
-      this, args
-    );
-
-    try {
-      renderReport();
-    } catch (error) {
-      console.error(
-        "Performance report error:", error
-      );
+      if (recovery) {
+        recovery.after(container);
+      } else if (advanced) {
+        advanced.after(container);
+      } else {
+        progressPage.appendChild(container);
+      }
     }
 
-    return result;
-  };
+    const shortcut = document.createElement("button");
 
-  renderReport();
+    shortcut.className = "full secondary";
+    shortcut.textContent = "Performance Reports & Exports";
+    shortcut.style.marginBottom = "15px";
+    shortcut.onclick = window.openPerformanceReport;
+
+    const advancedProgress = $("advancedProgress");
+
+    if (advancedProgress) {
+      advancedProgress.before(shortcut);
+    }
+
+    if (settingsPage && !$("reportSettingsShortcut")) {
+      const settingsCard = document.createElement("div");
+
+      settingsCard.id = "reportSettingsShortcut";
+      settingsCard.className = "card";
+
+      settingsCard.innerHTML = `
+        <h2>Fitness Performance Reports</h2>
+
+        <p class="muted">
+          Export your training program, lifetime fitness
+          history or a custom reporting period.
+        </p>
+
+        <button
+          class="full secondary"
+          onclick="openPerformanceReport()">
+          Open Performance Reports
+        </button>
+      `;
+
+      settingsPage.appendChild(settingsCard);
+    }
+
+    const previousRender = render;
+
+    render = function () {
+      previousRender.apply(this, arguments);
+
+      if (!container.contains(document.activeElement)) {
+        renderPerformanceReport();
+      }
+    };
+
+    const previousNavigate = navigate;
+
+    navigate = function (page) {
+      previousNavigate.apply(this, arguments);
+
+      if (page === "progress") {
+        renderPerformanceReport();
+      }
+    };
+
+    renderPerformanceReport();
+  }
+
+  /* SHARED FUNCTIONS */
+
+  window.buildPerformanceReport = buildReport;
+  window.renderPerformanceReport = renderPerformanceReport;
+  window.getReportRange = getReportRange;
+
+  installReport();
 
 })();
